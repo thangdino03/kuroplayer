@@ -1,0 +1,54 @@
+# Rust
+target/
+**/*.rs.bk
+*.pdb
+
+# Gradle & Kotlin Multiplatform
+.gradle/
+build/
+**/build/
+.kotlin/
+local.properties
+*.hprof
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Binaries & Native Libraries
+*.exe
+*.apk
+*.aab
+*.dll
+*.so
+*.dylib
+*.lib
+*.a
+
+# Signing
+*.jks
+*.keystore
+
+# Local Audio & Lyrics Files
+*.flac
+*.alac
+*.wav
+*.dsf
+*.dff
+*.ape
+*.opus
+*.mp3
+*.m4a
+*.aac
+*.ogg
+*.wma
+*.wv
+*.lrc
+
+# OS Junk
+.DS_Store
+Thumbs.db
+desktop.ini
