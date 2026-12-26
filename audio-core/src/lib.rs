@@ -12,6 +12,7 @@ pub mod output_win;
 
 use crate::db::{FolderInfo, LibraryDb, TrackInfo};
 use crate::decoder::{AudioDecoder, DecoderBackend, FfmpegDecoder, PcmBuffer, PcmFrame};
+use crate::lyrics::LyricsResult;
 use once_cell::sync::Lazy;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
@@ -838,6 +839,26 @@ pub fn get_playback_state() -> PlaybackState {
 #[uniffi::export]
 pub fn get_vu_levels() -> VuLevels {
     VU_METER.snapshot()
+}
+
+/// Fetches 3-tier synchronized lyrics (Local .lrc -> Embedded -> LRCLIB -> NetEase -> QQ Music)
+/// with offline Pinyin/Romaji transliteration and Vietnamese translation cached to `.lrc`.
+#[uniffi::export]
+pub fn get_lyrics(
+    track_path: String,
+    title: String,
+    artist: String,
+    album: String,
+    duration_ms: u64,
+) -> LyricsResult {
+    lyrics::fetch_lyrics(Path::new(&track_path), &title, &artist, &album, duration_ms)
+}
+
+/// Adjusts the `[offset:...]` tag in the sidecar `.lrc` file by `delta_ms` (e.g., ±100ms).
+#[uniffi::export]
+pub fn adjust_lyrics_offset(track_path: String, delta_ms: i64) -> Result<i64, AudioEngineError> {
+    lyrics::adjust_offset(Path::new(&track_path), delta_ms)
+        .map_err(|detail| AudioEngineError::IoError { detail })
 }
 
 #[cfg(test)]
