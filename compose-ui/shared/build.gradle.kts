@@ -146,7 +146,7 @@ kotlin {
         }
 
         val jvmCommonMain by creating {
-            dependsOn(commonMain)
+            dependsOn(commonMain, generateUniffiBindings)
             kotlin.srcDir(uniffiKotlinOutDir)
             dependencies {
                 compileOnly(libs.jna)

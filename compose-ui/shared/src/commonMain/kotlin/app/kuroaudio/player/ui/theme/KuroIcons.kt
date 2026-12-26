@@ -1,5 +1,6 @@
 package app.kuroaudio.player.ui.theme
 
+import androidx.compose.foundation.graphics.path.path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -274,7 +275,7 @@ private fun ImageVector.Builder.stroke(
     strokeWidth: Float = 1.8f,
     block: PathBuilder.() -> Unit,
 ) {
-    drawPath(
+    path(
         fill = null,
         stroke = SolidColor(Color.Black),
         strokeLineWidth = strokeWidth,
@@ -285,7 +286,7 @@ private fun ImageVector.Builder.stroke(
 }
 
 private fun ImageVector.Builder.fill(block: PathBuilder.() -> Unit) {
-    drawPath(
+    path(
         fill = SolidColor(Color.Black),
         stroke = null,
         pathBuilder = block,
