@@ -183,6 +183,8 @@ class KuroPlayerViewModel(
     val lyricsFontScale: Float get() = _lyricsFontScale
     private var _uiFontScale by mutableStateOf(1.0f)
     val uiFontScale: Float get() = _uiFontScale
+    private var _replayGainEnabled by mutableStateOf(false)
+    val replayGainEnabled: Boolean get() = _replayGainEnabled
     private var trackSwitchJob: Job? = null
 
     // ---------------- Lyrics ----------------
@@ -261,6 +263,10 @@ class KuroPlayerViewModel(
         val lock = KuroEngine.getSetting(KEY_LOCK_VOLUME, "false") == "true"
         KuroEngine.setOutputSettings(device, exclusive, buffer, dsdMode, lock)
         outputSettings = OutputSettingsModel(device, exclusive, buffer, dsdMode, lock)
+
+        // ReplayGain: mặc định tắt (false), đồng bộ ngay lập tức cho播放器 Rust
+        val replayGainFromDb = KuroEngine.getSetting(KEY_REPLAYGAIN, "false") == "true"
+        _replayGainEnabled = replayGainFromDb
 
         val eqEnabled = KuroEngine.getSetting(KEY_EQ_ENABLED, "false") == "true"
         val eqPreset = KuroEngine.getSetting(KEY_EQ_PRESET, "Flat") ?: "Flat"
@@ -888,6 +894,10 @@ class KuroPlayerViewModel(
         persistQueue(ctx)
         endedHandledFor = null
         KuroEngine.playTrack(track.path)
+        // Đồng bộ trạng thái ReplayGain từ SQLite vào Rust engine
+        val replayGainEnabled = KuroEngine.getSetting(KEY_REPLAYGAIN, "false") == "true"
+        _replayGainEnabled = replayGainEnabled
+        KuroEngine.setDspBypass(KuroEngine.getSetting(KEY_EQ_ENABLED, "false") == "true", replayGainEnabled, 100)
         playbackState = KuroEngine.getPlaybackState()
         onTrackChanged(track)
     }
@@ -1128,5 +1138,6 @@ class KuroPlayerViewModel(
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_PRESET = "eq_preset"
         private const val KEY_EQ_GAINS = "eq_gains"
+        private const val KEY_REPLAYGAIN = "replay_gain_enabled"
     }
 }
