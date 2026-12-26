@@ -274,7 +274,7 @@ private fun ImageVector.Builder.stroke(
     strokeWidth: Float = 1.8f,
     block: PathBuilder.() -> Unit,
 ) {
-    path(
+    drawPath(
         fill = null,
         stroke = SolidColor(Color.Black),
         strokeLineWidth = strokeWidth,
@@ -285,7 +285,7 @@ private fun ImageVector.Builder.stroke(
 }
 
 private fun ImageVector.Builder.fill(block: PathBuilder.() -> Unit) {
-    path(
+    drawPath(
         fill = SolidColor(Color.Black),
         stroke = null,
         pathBuilder = block,
