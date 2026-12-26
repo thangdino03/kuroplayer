@@ -15,7 +15,7 @@ fn main() {
     let out_dir = Utf8Path::new(&args[3]);
     let supplier = EmptyCrateConfigSupplier;
 
-    generate_bindings(
+    let components = generate_bindings(
         library,
         None,
         &KotlinBindingGenerator,
@@ -25,4 +25,12 @@ fn main() {
         false,
     )
     .expect("Failed to generate Kotlin UniFFI bindings");
+
+    if components.is_empty() {
+        eprintln!(
+            "ERROR: UniFFI found 0 components in '{}' (check that release symbols are not stripped).",
+            library
+        );
+        std::process::exit(1);
+    }
 }
