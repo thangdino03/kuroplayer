@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
@@ -269,6 +270,28 @@ private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVect
         viewportWidth = 24f,
         viewportHeight = 24f,
     ).apply(block).build()
+
+private fun ImageVector.Builder.stroke(
+    strokeWidth: Float = 1.8f,
+    block: PathBuilder.() -> Unit,
+) {
+    path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = strokeWidth,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+        pathBuilder = block,
+    )
+}
+
+private fun ImageVector.Builder.fill(block: PathBuilder.() -> Unit) {
+    path(
+        fill = SolidColor(Color.Black),
+        stroke = null,
+        pathBuilder = block,
+    )
+}
 
 private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
     val k = r * 0.5523f
