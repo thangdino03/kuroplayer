@@ -137,6 +137,48 @@ fun NowPlayingScreen(
     onSetQueueTab: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit,
     onReloadLyrics: () -> Unit,
+    lyricsFontScale: Float = 1.0f,
+) {
+    state: PlaybackSnapshot,
+    coverBitmap: ImageBitmap?,
+    accentColor: Color,
+    vuLevels: VuSnapshot,
+    vuMeterEnabled: Boolean,
+    lyrics: LyricsSnapshot,
+    lyricsLoading: Boolean,
+    isTranslatingLyrics: Boolean,
+    showOriginal: Boolean,
+    showTransliteration: Boolean,
+    showTranslation: Boolean,
+    showLyricsOffsetControls: Boolean,
+    canShowTranslation: Boolean,
+    translationAvailable: Boolean,
+    showQueueTab: Boolean,
+    queue: List<TrackModel>,
+    audioOutputExclusive: Boolean,
+    isFullscreen: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
+    onBack: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onToggleVuMeter: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onSetExclusive: (Boolean) -> Unit,
+    onToggleOriginal: () -> Unit,
+    onToggleTransliteration: () -> Unit,
+    onToggleTranslation: () -> Unit,
+    onAdjustLyricsOffset: (Long) -> Unit,
+    onOpenEq: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenQueueTab: () -> Unit,
+    onSetQueueTab: (Boolean) -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onReloadLyrics: () -> Unit,
+    lyricsFontScale: Float = 1.0f,
     onPlayQueueTrack: (TrackModel) -> Unit,
     onRemoveFromQueue: (TrackModel) -> Unit,
     onClearQueue: () -> Unit,
@@ -778,7 +820,49 @@ private fun RightPanel(
     onToggleTranslation: () -> Unit,
     onAdjustLyricsOffset: (Long) -> Unit,
     onSetQueueTab: (Boolean) -> Unit,
+        onReloadLyrics: () -> Unit,
+    lyricsFontScale: Float = 1.0f,
+) {
+    state: PlaybackSnapshot,
+    coverBitmap: ImageBitmap?,
+    accentColor: Color,
+    vuLevels: VuSnapshot,
+    vuMeterEnabled: Boolean,
+    lyrics: LyricsSnapshot,
+    lyricsLoading: Boolean,
+    isTranslatingLyrics: Boolean,
+    showOriginal: Boolean,
+    showTransliteration: Boolean,
+    showTranslation: Boolean,
+    showLyricsOffsetControls: Boolean,
+    canShowTranslation: Boolean,
+    translationAvailable: Boolean,
+    showQueueTab: Boolean,
+    queue: List<TrackModel>,
+    audioOutputExclusive: Boolean,
+    isFullscreen: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
+    onBack: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onToggleVuMeter: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onSetExclusive: (Boolean) -> Unit,
+    onToggleOriginal: () -> Unit,
+    onToggleTransliteration: () -> Unit,
+    onToggleTranslation: () -> Unit,
+    onAdjustLyricsOffset: (Long) -> Unit,
+    onOpenEq: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenQueueTab: () -> Unit,
+    onSetQueueTab: (Boolean) -> Unit,
+    onToggleFullscreen: () -> Unit,
     onReloadLyrics: () -> Unit,
+    lyricsFontScale: Float = 1.0f,
     onPlayQueueTrack: (TrackModel) -> Unit,
     onRemoveFromQueue: (TrackModel) -> Unit,
     onClearQueue: () -> Unit,
@@ -861,7 +945,14 @@ private fun RightPanel(
                     }
                 }
 
-                if (showLyricsOffsetControls) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -869,25 +960,81 @@ private fun RightPanel(
                             .padding(2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OffsetPillButton(
-                            label = "-0.1s",
+                        LyricTierPill(
+                            label = "Gốc",
+                            selected = showOriginal,
+                            enabled = true,
                             accentColor = accentColor,
-                            onClick = { onAdjustLyricsOffset(-100L) },
+                            onClick = onToggleOriginal,
                         )
-                        Text(
-                            text = formatOffsetLabel(lyrics.offsetMs),
-                            color = KuroColors.TextPrimary,
-                            fontSize = 11.sp,
-                            fontFamily = KuroMono,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                        )
-                        OffsetPillButton(
-                            label = "+0.1s",
+                        LyricTierPill(
+                            label = "Phiên âm",
+                            selected = showTransliteration && hasTransliteration,
+                            enabled = hasTransliteration,
                             accentColor = accentColor,
-                            onClick = { onAdjustLyricsOffset(100L) },
+                            onClick = onToggleTransliteration,
                         )
+                        if (canShowTranslation) {
+                            LyricTierPill(
+                                label = "Dịch",
+                                selected = showTranslation && translationAvailable,
+                                enabled = !isTranslatingLyrics,
+                                loading = isTranslatingLyrics,
+                                accentColor = accentColor,
+                                onClick = onToggleTranslation,
+                            )
+                        }
+                        // Font size controls: A- | 100% | A+
+                        PillButton(
+                            label = "A-",
+                            accentColor = accentColor,
+                            modifier = Modifier.padding(2.dp),
+                            onClick = { decreaseLyricsFontScale() },
+                            enabled = lyricsFontScale > 0.75f,
+                        )
+                        PillButton(
+                            label = "100%",
+                            accentColor = accentColor,
+                            modifier = Modifier.padding(2.dp),
+                            onClick = { setLyricsFontScale(1.0f) },
+                        )
+                        PillButton(
+                            label = "A+",
+                            accentColor = accentColor,
+                            modifier = Modifier.padding(2.dp),
+                            onClick = { increaseLyricsFontScale() },
+                            enabled = lyricsFontScale < 1.6f,
+                        )
+                    }
+
+                    if (showLyricsOffsetControls) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(KuroColors.Background.copy(alpha = 0.55f))
+                                .padding(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OffsetPillButton(
+                                label = "-0.1s",
+                                accentColor = accentColor,
+                                onClick = { onAdjustLyricsOffset(-100L) },
+                            )
+                            Text(
+                                text = formatOffsetLabel(lyrics.offsetMs),
+                                color = KuroColors.TextPrimary,
+                                fontSize = 11.sp,
+                                fontFamily = KuroMono,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                            )
+                            OffsetPillButton(
+                                label = "+0.1s",
+                                accentColor = accentColor,
+                                onClick = { onAdjustLyricsOffset(100L) },
+                            )
+                        }
                     }
                 }
             }
@@ -1113,6 +1260,7 @@ private fun LyricsList(
                 showTransliteration = showTransliteration,
                 showTranslation = showTranslation,
                 onClick = { onSeekTo(line.timestampMs) },
+                lyricsFontScale = lyricsFontScale,
             )
         }
     }
@@ -1126,6 +1274,7 @@ private fun LyricLineRow(
     showTransliteration: Boolean,
     showTranslation: Boolean,
     onClick: () -> Unit,
+    lyricsFontScale: Float = 1.0f,
 ) {
     val scale by animateFloatAsState(
         targetValue = if (isActive) 1f else 0.85f,
@@ -1150,8 +1299,8 @@ private fun LyricLineRow(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                scaleX = scale * lyricsFontScale
+                scaleY = scale * lyricsFontScale
                 transformOrigin = TransformOrigin(0f, 0.5f)
                 this.alpha = alpha
             }
@@ -1162,8 +1311,8 @@ private fun LyricLineRow(
             Text(
                 text = original,
                 color = if (isActive) Color.White else KuroColors.TextPrimary,
-                fontSize = if (isActive) 27.sp else 19.sp,
-                lineHeight = if (isActive) 35.sp else 26.sp,
+                fontSize = (if (isActive) 27.sp else 19.sp) * lyricsFontScale,
+                lineHeight = (if (isActive) 35.sp else 26.sp) * lyricsFontScale,
                 fontFamily = KuroSans,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                 modifier = Modifier.fillMaxWidth(),
@@ -1173,8 +1322,8 @@ private fun LyricLineRow(
             Text(
                 text = translit,
                 color = if (isActive) KuroColors.TextSecondary else KuroColors.TextTertiary,
-                fontSize = if (isActive) 14.sp else 12.sp,
-                lineHeight = if (isActive) 20.sp else 17.sp,
+                fontSize = (if (isActive) 14.sp else 12.sp) * lyricsFontScale,
+                lineHeight = (if (isActive) 20.sp else 17.sp) * lyricsFontScale,
                 fontFamily = KuroSans,
                 fontWeight = FontWeight.Normal,
                 modifier = Modifier.fillMaxWidth(),
@@ -1184,8 +1333,8 @@ private fun LyricLineRow(
             Text(
                 text = translation,
                 color = if (isActive) KuroColors.TextPrimary.copy(alpha = 0.88f) else KuroColors.TextSecondary,
-                fontSize = if (isActive) 16.sp else 13.sp,
-                lineHeight = if (isActive) 22.sp else 18.sp,
+                fontSize = (if (isActive) 16.sp else 13.sp) * lyricsFontScale,
+                lineHeight = (if (isActive) 22.sp else 18.sp) * lyricsFontScale,
                 fontFamily = KuroSans,
                 fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
                 modifier = Modifier.fillMaxWidth(),

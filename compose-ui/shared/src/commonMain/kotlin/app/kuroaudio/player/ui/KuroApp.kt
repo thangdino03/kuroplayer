@@ -206,6 +206,7 @@ fun KuroApp(
                             showLyricsOffsetControls = vm.showLyricsOffsetControls,
                             onToggleFullscreen = vm::toggleFullscreen,
                             onReloadLyrics = vm::reloadLyricsForCurrent,
+                            lyricsFontScale = vm.lyricsFontScale,
                             onPlayQueueTrack = vm::playQueueTrack,
                             onRemoveFromQueue = vm::removeFromQueue,
                             onClearQueue = vm::clearQueue,

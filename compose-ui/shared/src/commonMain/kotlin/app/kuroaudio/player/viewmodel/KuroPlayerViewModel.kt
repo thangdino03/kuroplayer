@@ -898,6 +898,18 @@ class KuroPlayerViewModel(
         putSetting("lyrics_font_scale", clamped.toString())
     }
 
+    fun decreaseLyricsFontScale() {
+        val newScale = (_lyricsFontScale - 0.1f).coerceIn(0.75f, 1.6f)
+        _lyricsFontScale = newScale
+        putSetting("lyrics_font_scale", newScale.toString())
+    }
+
+    fun increaseLyricsFontScale() {
+        val newScale = (_lyricsFontScale + 0.1f).coerceIn(0.75f, 1.6f)
+        _lyricsFontScale = newScale
+        putSetting("lyrics_font_scale", newScale.toString())
+    }
+
     fun setUiFontScale(scale: Float) {
         val clamped = scale.coerceIn(0.85f, 1.35f)
         _uiFontScale = clamped
