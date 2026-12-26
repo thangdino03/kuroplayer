@@ -55,6 +55,7 @@ private fun AudioQualityTier.toModel(): QualityTier = when (this) {
     AudioQualityTier.DSD -> QualityTier.DSD
     AudioQualityTier.LOSSY -> QualityTier.LOSSY
     AudioQualityTier.UNKNOWN -> QualityTier.UNKNOWN
+    else -> QualityTier.UNKNOWN
 }
 
 private fun UniBitPerfectLevel.toModel(): BitPerfectLevel = when (this) {
@@ -62,6 +63,7 @@ private fun UniBitPerfectLevel.toModel(): BitPerfectLevel = when (this) {
     UniBitPerfectLevel.NORMAL -> BitPerfectLevel.NORMAL
     UniBitPerfectLevel.LOW -> BitPerfectLevel.LOW
     UniBitPerfectLevel.NONE -> BitPerfectLevel.NONE
+    else -> BitPerfectLevel.NONE
 }
 
 private fun TrackInfo.toModel(): TrackModel = TrackModel(
