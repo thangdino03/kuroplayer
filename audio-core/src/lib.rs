@@ -63,6 +63,30 @@ pub struct PlaybackState {
     pub position_ms: u64,
     pub duration_ms: u64,
     pub decoder_backend: String,
+    pub bit_perfect: bool,
+    pub signal_path: String,
+}
+
+/// Active audio output device capabilities used for bit-perfect verification.
+#[derive(Debug, Clone)]
+pub struct OutputDeviceInfo {
+    pub device_name: String,
+    pub is_exclusive_or_direct: bool,
+    pub sample_rate_hz: u32,
+    pub bit_depth: u32,
+    pub is_usb_dac: bool,
+}
+
+impl Default for OutputDeviceInfo {
+    fn default() -> Self {
+        Self {
+            device_name: "Idle".to_string(),
+            is_exclusive_or_direct: false,
+            sample_rate_hz: 0,
+            bit_depth: 0,
+            is_usb_dac: false,
+        }
+    }
 }
 
 /// Lock-free stereo RMS & Peak dB snapshot for the LED VU Meter.
@@ -202,8 +226,14 @@ struct PlaybackShared {
     stop_requested: AtomicBool,
     paused: AtomicBool,
     pending_seek_ms: AtomicU64,
+    eq_enabled: AtomicBool,
+    replay_gain_enabled: AtomicBool,
+    digital_volume_percent: AtomicU8,
     current_track: Mutex<Option<TrackInfo>>,
     decoder_backend: Mutex<String>,
+    output_info: Mutex<OutputDeviceInfo>,
+    #[cfg(target_os = "android")]
+    android_usb_dac: Mutex<Option<output_and::UsbDacConfig>>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -216,10 +246,87 @@ impl PlaybackShared {
             stop_requested: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             pending_seek_ms: AtomicU64::new(NO_PENDING_SEEK),
+            eq_enabled: AtomicBool::new(false),
+            replay_gain_enabled: AtomicBool::new(false),
+            digital_volume_percent: AtomicU8::new(100),
             current_track: Mutex::new(None),
             decoder_backend: Mutex::new("Idle".to_string()),
+            output_info: Mutex::new(OutputDeviceInfo::default()),
+            #[cfg(target_os = "android")]
+            android_usb_dac: Mutex::new(None),
             worker: Mutex::new(None),
         }
+    }
+}
+
+enum PlatformSink {
+    #[cfg(windows)]
+    Wasapi(output_win::WasapiOutput),
+    #[cfg(target_os = "android")]
+    Android(output_and::AndroidOutput),
+    Null(OutputDeviceInfo),
+}
+
+impl PlatformSink {
+    fn open(sample_rate_hz: u32, channels: u16, bit_depth: u32) -> Self {
+        #[cfg(windows)]
+        {
+            if let Ok(wasapi) = output_win::WasapiOutput::open(sample_rate_hz, channels, bit_depth) {
+                return Self::Wasapi(wasapi);
+            }
+        }
+        #[cfg(target_os = "android")]
+        {
+            let usb_cfg = PLAYBACK
+                .android_usb_dac
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Ok(and_out) =
+                output_and::AndroidOutput::open(usb_cfg, sample_rate_hz, channels, bit_depth)
+            {
+                return Self::Android(and_out);
+            }
+        }
+        let _ = (channels, bit_depth);
+        Self::Null(OutputDeviceInfo {
+            device_name: "Software Paced".to_string(),
+            is_exclusive_or_direct: false,
+            sample_rate_hz,
+            bit_depth,
+            is_usb_dac: false,
+        })
+    }
+
+    fn output_info(&self) -> OutputDeviceInfo {
+        match self {
+            #[cfg(windows)]
+            Self::Wasapi(w) => w.output_info(),
+            #[cfg(target_os = "android")]
+            Self::Android(a) => a.output_info(),
+            Self::Null(info) => info.clone(),
+        }
+    }
+
+    fn write_pcm(&mut self, frame: &PcmFrame) -> bool {
+        match self {
+            #[cfg(windows)]
+            Self::Wasapi(w) => w.write_pcm(frame).is_ok(),
+            #[cfg(target_os = "android")]
+            Self::Android(a) => a.write_pcm(frame).is_ok(),
+            Self::Null(_) => false,
+        }
+    }
+}
+
+fn format_sample_rate_khz(hz: u32) -> String {
+    if hz == 0 {
+        return "?kHz".to_string();
+    }
+    if hz % 1000 == 0 {
+        format!("{}kHz", hz / 1000)
+    } else {
+        format!("{:.1}kHz", hz as f64 / 1000.0)
     }
 }
 
@@ -370,6 +477,16 @@ pub fn play_track(track_path: String) -> Result<TrackInfo, AudioEngineError> {
         *dbk = backend_name;
     }
 
+    let mut sink = PlatformSink::open(
+        track_for_thread.sample_rate_hz.max(8_000),
+        track_for_thread.channels.max(1) as u16,
+        track_for_thread.bit_depth,
+    );
+    {
+        let mut out_guard = PLAYBACK.output_info.lock().unwrap_or_else(|e| e.into_inner());
+        *out_guard = sink.output_info();
+    }
+
     let handle = thread::spawn(move || {
         let mut yielded_any = false;
         let mut clock_origin = Instant::now();
@@ -422,14 +539,19 @@ pub fn play_track(track_path: String) -> Result<TrackInfo, AudioEngineError> {
                         .position_ms
                         .store(frame.timestamp_ms, Ordering::Relaxed);
 
-                    frames_since_origin = frames_since_origin.saturating_add(frame.frames as u64);
-                    if frame.sample_rate_hz > 0 {
-                        let target_elapsed = Duration::from_secs_f64(
-                            frames_since_origin as f64 / frame.sample_rate_hz as f64,
-                        );
-                        let elapsed = clock_origin.elapsed();
-                        if target_elapsed > elapsed {
-                            thread::sleep((target_elapsed - elapsed).min(Duration::from_millis(50)));
+                    let wrote_hw = sink.write_pcm(&frame);
+                    if !wrote_hw {
+                        frames_since_origin = frames_since_origin.saturating_add(frame.frames as u64);
+                        if frame.sample_rate_hz > 0 {
+                            let target_elapsed = Duration::from_secs_f64(
+                                frames_since_origin as f64 / frame.sample_rate_hz as f64,
+                            );
+                            let elapsed = clock_origin.elapsed();
+                            if target_elapsed > elapsed {
+                                thread::sleep(
+                                    (target_elapsed - elapsed).min(Duration::from_millis(50)),
+                                );
+                            }
                         }
                     }
                 }
@@ -528,6 +650,143 @@ pub fn stop_playback() {
     PLAYBACK.position_ms.store(0, Ordering::Relaxed);
     let mut dbk = PLAYBACK.decoder_backend.lock().unwrap_or_else(|e| e.into_inner());
     *dbk = "Idle".to_string();
+    let mut out = PLAYBACK.output_info.lock().unwrap_or_else(|e| e.into_inner());
+    *out = OutputDeviceInfo::default();
+}
+
+/// Configures DSP bypass state for bit-perfect verification.
+#[uniffi::export]
+pub fn set_dsp_bypass(eq_enabled: bool, replay_gain_enabled: bool, digital_volume_percent: u8) {
+    PLAYBACK.eq_enabled.store(eq_enabled, Ordering::Relaxed);
+    PLAYBACK
+        .replay_gain_enabled
+        .store(replay_gain_enabled, Ordering::Relaxed);
+    PLAYBACK
+        .digital_volume_percent
+        .store(digital_volume_percent.min(100), Ordering::Relaxed);
+}
+
+/// Registers an attached Android USB-C DAC file descriptor for direct USB Host PCM streaming.
+#[uniffi::export]
+pub fn set_android_usb_dac(
+    fd: i32,
+    endpoint_out: u8,
+    max_packet_size: u32,
+    device_name: String,
+    sample_rate_hz: u32,
+    bit_depth: u32,
+) {
+    #[cfg(target_os = "android")]
+    {
+        let mut guard = PLAYBACK
+            .android_usb_dac
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = Some(output_and::UsbDacConfig {
+            fd,
+            endpoint_out,
+            max_packet_size,
+            device_name,
+            sample_rate_hz,
+            bit_depth,
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (
+            fd,
+            endpoint_out,
+            max_packet_size,
+            device_name,
+            sample_rate_hz,
+            bit_depth,
+        );
+    }
+}
+
+/// Clears the Android USB-C DAC configuration so playback falls back to AAudio.
+#[uniffi::export]
+pub fn clear_android_usb_dac() {
+    #[cfg(target_os = "android")]
+    {
+        let mut guard = PLAYBACK
+            .android_usb_dac
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+    }
+}
+
+/// Returns `true` ONLY when Exclusive/Direct USB Mode is active, output sample rate matches
+/// the source 1:1, EQ & ReplayGain are OFF, and digital volume is locked at 100%.
+#[uniffi::export]
+pub fn is_bit_perfect() -> bool {
+    let status = PlaybackStatus::from_u8(PLAYBACK.status.load(Ordering::Relaxed));
+    if status == PlaybackStatus::Stopped {
+        return false;
+    }
+    if PLAYBACK.eq_enabled.load(Ordering::Relaxed)
+        || PLAYBACK.replay_gain_enabled.load(Ordering::Relaxed)
+        || PLAYBACK.digital_volume_percent.load(Ordering::Relaxed) != 100
+    {
+        return false;
+    }
+
+    let track_rate = PLAYBACK
+        .current_track
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|t| t.sample_rate_hz)
+        .unwrap_or(0);
+    let out = PLAYBACK
+        .output_info
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+
+    out.is_exclusive_or_direct && track_rate > 0 && out.sample_rate_hz == track_rate
+}
+
+/// Returns the detailed signal path string, e.g.:
+/// `Source: 24-bit/96kHz FLAC -> Output: 24-bit/96kHz USB DAC`.
+#[uniffi::export]
+pub fn get_signal_path() -> String {
+    let track = PLAYBACK
+        .current_track
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let out = PLAYBACK
+        .output_info
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+
+    match track {
+        Some(t) if out.sample_rate_hz > 0 => {
+            let src_bits = if t.bit_depth > 0 {
+                format!("{}-bit/", t.bit_depth)
+            } else {
+                String::new()
+            };
+            let out_bits = if out.bit_depth > 0 {
+                format!("{}-bit/", out.bit_depth)
+            } else {
+                String::new()
+            };
+            format!(
+                "Source: {}{} {} -> Output: {}{} {}",
+                src_bits,
+                format_sample_rate_khz(t.sample_rate_hz),
+                t.format,
+                out_bits,
+                format_sample_rate_khz(out.sample_rate_hz),
+                out.device_name
+            )
+        }
+        _ => "Idle".to_string(),
+    }
 }
 
 /// Seeks active playback to `position_ms`.
@@ -570,6 +829,8 @@ pub fn get_playback_state() -> PlaybackState {
         position_ms: PLAYBACK.position_ms.load(Ordering::Relaxed),
         duration_ms: PLAYBACK.duration_ms.load(Ordering::Relaxed),
         decoder_backend,
+        bit_perfect: is_bit_perfect(),
+        signal_path: get_signal_path(),
     }
 }
 
