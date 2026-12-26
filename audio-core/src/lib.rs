@@ -241,14 +241,31 @@ impl LockFreeVuMeter {
         let inv_n = 1.0 / (frames as f64);
         let rms_l = (sum_sq_l * inv_n).sqrt() as f32;
         let rms_r = (sum_sq_r * inv_n).sqrt() as f32;
+
+        // Ballistic: fast attack (~10ms), smooth exponential decay (~500ms from +12 to -20 dB)
+        let target_l = linear_to_vu_db(peak_l).max(-20.0);
+        let target_r = linear_to_vu_db(peak_r).max(-20.0);
+        let prev_l = f32::from_bits(self.left_peak_db.load(Ordering::Relaxed)).max(-20.0);
+        let prev_r = f32::from_bits(self.right_peak_db.load(Ordering::Relaxed)).max(-20.0);
+        let smooth_l = if target_l >= prev_l {
+            prev_l + (target_l - prev_l) * 0.65
+        } else {
+            prev_l + (target_l - prev_l) * 0.08
+        };
+        let smooth_r = if target_r >= prev_r {
+            prev_r + (target_r - prev_r) * 0.65
+        } else {
+            prev_r + (target_r - prev_r) * 0.08
+        };
+
         self.left_rms_db
-            .store(linear_to_vu_db(rms_l).to_bits(), Ordering::Relaxed);
+            .store(linear_to_vu_db(rms_l).max(-20.0).to_bits(), Ordering::Relaxed);
         self.right_rms_db
-            .store(linear_to_vu_db(rms_r).to_bits(), Ordering::Relaxed);
+            .store(linear_to_vu_db(rms_r).max(-20.0).to_bits(), Ordering::Relaxed);
         self.left_peak_db
-            .store(linear_to_vu_db(peak_l).to_bits(), Ordering::Relaxed);
+            .store(smooth_l.to_bits(), Ordering::Relaxed);
         self.right_peak_db
-            .store(linear_to_vu_db(peak_r).to_bits(), Ordering::Relaxed);
+            .store(smooth_r.to_bits(), Ordering::Relaxed);
     }
 
     pub fn snapshot(&self) -> VuLevels {
@@ -586,6 +603,35 @@ fn fade_out_ring(
 static LIBRARY_DB: Lazy<Mutex<Option<LibraryDb>>> = Lazy::new(|| Mutex::new(None));
 static VU_METER: Lazy<LockFreeVuMeter> = Lazy::new(LockFreeVuMeter::new);
 static PLAYBACK: Lazy<PlaybackShared> = Lazy::new(PlaybackShared::new);
+static RUST_LOG_PATH: Lazy<Mutex<Option<std::path::PathBuf>>> = Lazy::new(|| Mutex::new(None));
+static PANIC_HOOK_INIT: std::sync::Once = std::sync::Once::new();
+
+fn install_rust_panic_hook(db_path: &Path) {
+    let log_path = db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("kuroaudio_rust.log");
+    {
+        let mut guard = RUST_LOG_PATH.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(log_path);
+    }
+    PANIC_HOOK_INIT.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            let msg = format!("[RUST PANIC] {info}\n");
+            if let Some(path) = RUST_LOG_PATH
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+            {
+                let _ = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .and_then(|mut f| std::io::Write::write_all(&mut f, msg.as_bytes()));
+            }
+        }));
+    });
+}
 
 /// Returns the current engine status string for verifying the Rust <-> Kotlin UniFFI bridge.
 #[uniffi::export]
@@ -596,7 +642,9 @@ pub fn get_engine_status() -> String {
 /// Opens/initializes the SQLite library database so cached folders & tracks load immediately.
 #[uniffi::export]
 pub fn init_library(db_path: String) -> Result<(), AudioEngineError> {
-    let db = LibraryDb::open(Path::new(&db_path))
+    let path = Path::new(&db_path);
+    install_rust_panic_hook(path);
+    let db = LibraryDb::open(path)
         .map_err(|detail| AudioEngineError::IoError { detail })?;
     let mut guard = LIBRARY_DB.lock().unwrap_or_else(|e| e.into_inner());
     *guard = Some(db);

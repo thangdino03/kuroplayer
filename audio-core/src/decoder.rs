@@ -377,43 +377,12 @@ fn reverse_bits_u8(b: u8) -> u8 {
     b.reverse_bits()
 }
 
-#[derive(Clone)]
-struct MovingAvgStage {
-    k: usize,
-    window: VecDeque<f32>,
-    sum: f32,
-}
-
-impl MovingAvgStage {
-    fn new(k: usize) -> Self {
-        Self {
-            k: k.max(1),
-            window: VecDeque::with_capacity(k.max(1)),
-            sum: 0.0,
-        }
-    }
-
-    #[inline]
-    fn push(&mut self, x: f32) -> f32 {
-        self.window.push_back(x);
-        self.sum += x;
-        if self.window.len() > self.k {
-            if let Some(old) = self.window.pop_front() {
-                self.sum -= old;
-            }
-        }
-        self.sum / self.k as f32
-    }
-
-    fn reset(&mut self) {
-        self.window.clear();
-        self.sum = 0.0;
-    }
-}
-
-/// 3-stage CIC / cascaded boxcar FIR decimator.
+/// Symmetric 192-tap Blackman-Harris windowed-sinc polyphase FIR low-pass decimator.
+/// Attenuates DSD ultrasonic quantization noise (> 24-30 kHz) by > 92 dB.
 struct CicDecimator {
-    stages: [MovingAvgStage; 3],
+    coeffs: Vec<f32>,
+    delay: Vec<f32>,
+    write_pos: usize,
     k: usize,
     counter: usize,
 }
@@ -421,12 +390,12 @@ struct CicDecimator {
 impl CicDecimator {
     fn new(k: usize) -> Self {
         let k = k.max(1);
+        let num_taps = (k * 48).clamp(128, 256);
+        let coeffs = design_blackman_harris_lpf(num_taps, 0.42 / k as f64);
         Self {
-            stages: [
-                MovingAvgStage::new(k),
-                MovingAvgStage::new(k),
-                MovingAvgStage::new(k),
-            ],
+            coeffs,
+            delay: vec![0.0; num_taps],
+            write_pos: 0,
             k,
             counter: 0,
         }
@@ -434,25 +403,63 @@ impl CicDecimator {
 
     #[inline]
     fn push(&mut self, x: f32) -> Option<f32> {
-        let mut v = x;
-        for s in self.stages.iter_mut() {
-            v = s.push(v);
-        }
+        let n = self.delay.len();
+        self.delay[self.write_pos] = x;
+        self.write_pos = if self.write_pos + 1 == n { 0 } else { self.write_pos + 1 };
+
         self.counter += 1;
-        if self.counter >= self.k {
-            self.counter = 0;
-            Some(v)
-        } else {
-            None
+        if self.counter < self.k {
+            return None;
         }
+        self.counter = 0;
+
+        let mut acc = 0.0f32;
+        let mut idx = self.write_pos;
+        for &c in &self.coeffs {
+            if idx == 0 {
+                idx = n - 1;
+            } else {
+                idx -= 1;
+            }
+            acc += self.delay[idx] * c;
+        }
+        Some(acc)
     }
 
     fn reset(&mut self) {
-        for s in self.stages.iter_mut() {
-            s.reset();
-        }
+        self.delay.fill(0.0);
+        self.write_pos = 0;
         self.counter = 0;
     }
+}
+
+fn design_blackman_harris_lpf(num_taps: usize, norm_cutoff: f64) -> Vec<f32> {
+    let m = (num_taps - 1) as f64;
+    let center = m / 2.0;
+    let mut taps = Vec::with_capacity(num_taps);
+    let mut sum = 0.0f64;
+
+    for i in 0..num_taps {
+        let n = i as f64;
+        let x = n - center;
+        let sinc = if x.abs() < 1e-9 {
+            2.0 * norm_cutoff
+        } else {
+            (2.0 * std::f64::consts::PI * norm_cutoff * x).sin() / (std::f64::consts::PI * x)
+        };
+        // 4-term Blackman-Harris window (> 92 dB stopband attenuation)
+        let w_arg = 2.0 * std::f64::consts::PI * n / m;
+        let window = 0.35875
+            - 0.48829 * w_arg.cos()
+            + 0.14128 * (2.0 * w_arg).cos()
+            - 0.01168 * (3.0 * w_arg).cos();
+        let val = sinc * window;
+        sum += val;
+        taps.push(val);
+    }
+
+    let inv_sum = if sum.abs() > 1e-12 { 1.0 / sum } else { 1.0 };
+    taps.into_iter().map(|v| (v * inv_sum) as f32).collect()
 }
 
 #[derive(Debug, Clone)]

@@ -177,6 +177,11 @@ class KuroPlayerViewModel(
         private set
     private var _isFullscreen by mutableStateOf(false)
     val isFullscreen: Boolean get() = _isFullscreen
+    private var _lyricsFontScale by mutableStateOf(1.0f)
+    val lyricsFontScale: Float get() = _lyricsFontScale
+    private var _uiFontScale by mutableStateOf(1.0f)
+    val uiFontScale: Float get() = _uiFontScale
+    private var trackSwitchJob: Job? = null
 
     // ---------------- Lyrics ----------------
     var lyrics by mutableStateOf(
@@ -234,9 +239,11 @@ class KuroPlayerViewModel(
         _blurredBackground = KuroEngine.getSetting(KEY_BLUR, "true") != "false"
         _startFullscreen = KuroEngine.getSetting(KEY_FULLSCREEN, "false") == "true"
         val customControls = isWindowsPlatform &&
-            KuroEngine.getSetting(KEY_CUSTOM_WINDOW, "true") != "false"
+            KuroEngine.getSetting(KEY_CUSTOM_WINDOW, "false") == "true"
         _customWindowControls = customControls
         preferredCustomWindowControls = customControls
+        _lyricsFontScale = (KuroEngine.getSetting("lyrics_font_scale", "1.0")?.toFloatOrNull() ?: 1.0f).coerceIn(0.75f, 1.6f)
+        _uiFontScale = (KuroEngine.getSetting("ui_font_scale", "1.0")?.toFloatOrNull() ?: 1.0f).coerceIn(0.85f, 1.35f)
         shuffleEnabled = KuroEngine.getSetting(KEY_SHUFFLE, "false") == "true"
         repeatMode = when (KuroEngine.getSetting(KEY_REPEAT, "OFF")) {
             "ALL" -> RepeatMode.ALL
@@ -877,8 +884,21 @@ class KuroPlayerViewModel(
         onTrackChanged(track)
     }
 
+    fun setLyricsFontScale(scale: Float) {
+        val clamped = scale.coerceIn(0.75f, 1.6f)
+        _lyricsFontScale = clamped
+        putSetting("lyrics_font_scale", clamped.toString())
+    }
+
+    fun setUiFontScale(scale: Float) {
+        val clamped = scale.coerceIn(0.85f, 1.35f)
+        _uiFontScale = clamped
+        putSetting("ui_font_scale", clamped.toString())
+    }
+
     fun playTrack(track: TrackModel, context: List<TrackModel>? = null) {
-        scope.launch {
+        trackSwitchJob?.cancel()
+        trackSwitchJob = scope.launch {
             runCatching {
                 startPlayback(track, context)
             }.onFailure {

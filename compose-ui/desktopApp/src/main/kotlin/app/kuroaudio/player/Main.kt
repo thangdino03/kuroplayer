@@ -16,38 +16,69 @@ import app.kuroaudio.player.bridge.defaultLibraryDbPath
 import app.kuroaudio.player.ui.KuroApp
 import app.kuroaudio.player.ui.theme.KuroWindowBridge
 import app.kuroaudio.player.ui.theme.isWindowsPlatform
+import java.awt.Dimension
+import java.awt.GraphicsEnvironment
 import java.awt.Point
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 
-fun main() = application {
-    val dbPath = remember { defaultLibraryDbPath() }
-
-    // Read launch-time preferences once, before the window is created. Undecorated windows
-    // must be decided before the AWT frame becomes displayable.
-    val launchPrefs = remember {
+fun main() {
+    val dbPath = defaultLibraryDbPath()
+    val crashLogFile = File(File(dbPath).parentFile ?: File("."), "kuroaudio_crash.log")
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
         runCatching {
-            KuroEngine.initLibrary(dbPath)
-            val customTitleBar = isWindowsPlatform &&
-                KuroEngine.getSetting("custom_window_controls", "true") != "false"
-            val fullscreen = KuroEngine.getSetting("start_fullscreen", "false") == "true"
-            Pair(customTitleBar, fullscreen)
-        }.getOrDefault(Pair(isWindowsPlatform, false))
+            val sw = StringWriter()
+            throwable.printStackTrace(PrintWriter(sw))
+            crashLogFile.parentFile?.mkdirs()
+            crashLogFile.appendText("[CRASH] Thread=${thread.name}\n$sw\n")
+        }
     }
-    val launchCustomTitleBar = launchPrefs.first
-    val launchFullscreen = launchPrefs.second
 
-    val windowState = rememberWindowState(
-        placement = if (launchFullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating,
-        size = DpSize(1180.dp, 760.dp),
-    )
-    var previousPlacement by remember { mutableStateOf(WindowPlacement.Floating) }
+    application {
+        // Read launch-time preferences once, before the window is created. Undecorated windows
+        // must be decided before the AWT frame becomes displayable.
+        val launchPrefs = remember {
+            runCatching {
+                KuroEngine.initLibrary(dbPath)
+                if (KuroEngine.getSetting("ui_defaults_v2", "false") != "true") {
+                    KuroEngine.setSetting("start_fullscreen", "false")
+                    KuroEngine.setSetting("custom_window_controls", "false")
+                    KuroEngine.setSetting("ui_defaults_v2", "true")
+                }
+                val customTitleBar = isWindowsPlatform &&
+                    KuroEngine.getSetting("custom_window_controls", "false") == "true"
+                val fullscreen = KuroEngine.getSetting("start_fullscreen", "false") == "true"
+                Pair(customTitleBar, fullscreen)
+            }.getOrDefault(Pair(false, false))
+        }
+        val launchCustomTitleBar = launchPrefs.first
+        val launchFullscreen = launchPrefs.second
 
-    Window(
-        onCloseRequest = ::exitApplication,
-        title = "KuroAudio",
-        undecorated = launchCustomTitleBar,
-        state = windowState,
-    ) {
-        DisposableEffect(window) {
+        val windowState = rememberWindowState(
+            placement = if (launchFullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating,
+            size = DpSize(1180.dp, 760.dp),
+        )
+        var previousPlacement by remember { mutableStateOf(WindowPlacement.Floating) }
+
+        Window(
+            onCloseRequest = ::exitApplication,
+            title = "KuroAudio",
+            undecorated = launchCustomTitleBar,
+            state = windowState,
+        ) {
+            DisposableEffect(window) {
+                window.minimumSize = Dimension(960, 640)
+                val maxBounds = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+                if (window.width < 960 || window.height < 640) {
+                    window.setSize(window.width.coerceAtLeast(960), window.height.coerceAtLeast(640))
+                }
+                if (!maxBounds.contains(window.location)) {
+                    window.setLocation(
+                        maxBounds.x + ((maxBounds.width - window.width) / 2).coerceAtLeast(0),
+                        maxBounds.y + ((maxBounds.height - window.height) / 2).coerceAtLeast(0),
+                    )
+                }
             KuroWindowBridge.minimize = {
                 runCatching { windowState.isMinimized = true }
             }
@@ -94,5 +125,6 @@ fun main() = application {
             }
         }
         KuroApp(dbPath = dbPath)
+    }
     }
 }
