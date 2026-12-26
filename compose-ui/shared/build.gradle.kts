@@ -61,9 +61,20 @@ val buildRustAudioCoreHost by tasks.registering(Exec::class) {
 
     doFirst {
         val cargoBinDir = file(cargo).parentFile
+        val extraPaths = mutableListOf<String>()
         if (cargoBinDir != null && cargoBinDir.isDirectory) {
+            extraPaths.add(cargoBinDir.absolutePath)
+        }
+        if (OperatingSystem.current().isWindows) {
+            val localAppData = System.getenv("LOCALAPPDATA")
+            if (!localAppData.isNullOrBlank()) {
+                val winGetLinks = file("$localAppData/Microsoft/WinGet/Links")
+                if (winGetLinks.isDirectory) extraPaths.add(winGetLinks.absolutePath)
+            }
+        }
+        if (extraPaths.isNotEmpty()) {
             val currentPath = System.getenv("PATH") ?: ""
-            environment("PATH", "${cargoBinDir.absolutePath}${File.pathSeparator}$currentPath")
+            environment("PATH", "${extraPaths.joinToString(File.pathSeparator)}${File.pathSeparator}$currentPath")
         }
     }
 
