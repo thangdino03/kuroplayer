@@ -8,7 +8,6 @@
 //! - DSD-to-PCM: 8-bit LUT + 3-stage CIC/FIR decimator to 88.2/176.4 kHz f32 with +4 dB gain
 //! - DoP v1.1 packing (`0x05`/`0xFA`) for Exclusive / Direct USB output
 
-use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
