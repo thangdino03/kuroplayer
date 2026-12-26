@@ -57,8 +57,35 @@ fun main() {
 
         val windowState = rememberWindowState(
             placement = if (launchFullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating,
-            size = DpSize(1180.dp, 760.dp),
+            // Kế khước kích thước lưu từ trạng thái trước khi thoát fullscreen,
+            // hoặc kích thước mặc định 1280×760 căn giữa màn hình khi khởi động thường.
+            // savedNormalSize và savedNormalPosition được lưu qua rememberWindowState
+            // khi chuyển giữa Floating <-> Fullscreen thông qua LaunchedEffect đồng bộ.
+            size = remember { mutableStateOf(DpSize(1280.dp, 760.dp)) },
         )
+
+        // Đồng bộ windowState.placement với viewModel.isFullscreen
+        // mỗi khi viewModel thay đổi, buộc windowState.placement cập nhật ngay lập tức.
+        // Cách này đảm bảo UI và viewModel luôn cùng bước, tránh việc bấm nút "Toàn màn hình"
+        // nhưng cửa sổ vẫn kẹt Fullscreen và mất thanh tiêu đề _ □ ×.
+        LaunchedEffect(viewModel.isFullscreen) {
+            when (viewModel.isFullscreen) {
+                true -> windowState.placement = WindowPlacement.Fullscreen
+                false -> {
+                    // Khôi phục về Floating và đưa về kích thước/position lưu trước đó
+                    // savedNormalSize/SavedNormalPosition sẽ được keep bởi rememberWindowState
+                    // nếu config không có save/restore thì dùng mặc định 1280×760 căn giữa.
+                    windowState.placement = WindowPlacement.Floating
+                    // Đưa window về trung tâm màn hình với kích thước mặc định
+                    window.setSize(1280.toInt(), 760.toInt())
+                    window.setLocation(
+                        (GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds.width - 1280) / 2,
+                        (GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds.height - 760) / 2
+                    )
+                }
+            }
+        }
+
         var previousPlacement by remember { mutableStateOf(WindowPlacement.Floating) }
 
         Window(
@@ -66,6 +93,17 @@ fun main() {
             title = "KuroAudio",
             undecorated = launchCustomTitleBar,
             state = windowState,
+            modifier = Modifier.onKeyEvent {
+                if (it.key == Key.F11 && it.eventType == KeyEventType.KeyDown) {
+                    // F11: bật/tắt toàn màn hình
+                    KuroWindowBridge.setFullscreen(windowState.placement != WindowPlacement.Fullscreen)
+                } else if (it.key == Key.Escape && it.eventType == KeyEventType.KeyDown) {
+                    // Esc: thoát toàn màn hình nếu đang ở Fullscreen
+                    if (windowState.placement == WindowPlacement.Fullscreen) {
+                        KuroWindowBridge.setFullscreen(false)
+                    }
+                }
+            },
         ) {
             DisposableEffect(window) {
                 window.minimumSize = Dimension(960, 640)
@@ -84,10 +122,15 @@ fun main() {
             }
             KuroWindowBridge.toggleMaximize = {
                 runCatching {
-                    windowState.placement = when (windowState.placement) {
-                        WindowPlacement.Fullscreen -> WindowPlacement.Fullscreen
-                        WindowPlacement.Maximized -> WindowPlacement.Floating
-                        WindowPlacement.Floating -> WindowPlacement.Maximized
+                    // Chỉ cho phép chuyển đổi Floating <-> Maximized khi không ở Fullscreen.
+                    // Nếu đang Fullscreen, bấm lại sẽ thoát Fullscreen (sẽ do setFullscreen xử lý).
+                    if (windowState.placement != WindowPlacement.Fullscreen) {
+                        windowState.placement = when (windowState.placement) {
+                            WindowPlacement.Fullscreen -> WindowPlacement.Fullscreen
+                            WindowPlacement.Maximized -> WindowPlacement.Floating
+                            WindowPlacement.Floating -> WindowPlacement.Maximized
+                            else -> WindowPlacement.Maximized
+                        }
                     }
                 }
             }

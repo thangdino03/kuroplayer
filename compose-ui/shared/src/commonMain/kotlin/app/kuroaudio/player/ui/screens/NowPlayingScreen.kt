@@ -350,8 +350,7 @@ fun NowPlayingScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
+                            .fillMaxHeight(),
                     ) {
                         leftPane()
                     }
@@ -414,20 +413,23 @@ private fun PlayerLeftPane(
     onCycleRepeat: () -> Unit,
     onSetExclusive: (Boolean) -> Unit,
 ) {
+    // Cột trái: cover art + info/action controls (không cuộn)
     Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // ---------------- Cover art ----------------
-        Box(
+        // weight(1f, fill = true) -> tự co nhường chỗ cho mọi thứ bên dưới;
+        // không dùng verticalScroll, các phần dưới là fixed height.
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 340.dp)
-                .aspectRatio(1f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(KuroColors.Surface),
-            contentAlignment = Alignment.Center,
+                .weight(1f, fill = true)
+                .fillMaxWidth(),
+            maxWidth = 340.dp,
+            minWidth = 140.dp,
         ) {
             if (coverBitmap != null) {
                 Image(
@@ -462,6 +464,7 @@ private fun PlayerLeftPane(
         }
 
         // ---------------- Title / Artist / Album ----------------
+        // Các phần này KHÔNG có weight, là fixed height, không bị đẩy khuất.
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
