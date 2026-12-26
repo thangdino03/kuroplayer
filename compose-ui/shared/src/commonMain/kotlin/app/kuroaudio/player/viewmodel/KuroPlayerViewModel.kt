@@ -169,6 +169,8 @@ class KuroPlayerViewModel(
         private set
     private var _autoFetchLyrics by mutableStateOf(true)
     val autoFetchLyrics: Boolean get() = _autoFetchLyrics
+    private var _showLyricsOffsetControls by mutableStateOf(false)
+    val showLyricsOffsetControls: Boolean get() = _showLyricsOffsetControls
     private var _lyricsTargetLang by mutableStateOf(systemLanguageCode())
     val lyricsTargetLang: String get() = _lyricsTargetLang
     var shuffleEnabled by mutableStateOf(false)
@@ -235,6 +237,7 @@ class KuroPlayerViewModel(
     private fun loadSettings() {
         _lyricsTargetLang = KuroEngine.getSetting(KEY_TARGET_LANG, systemLanguageCode()) ?: systemLanguageCode()
         _autoFetchLyrics = KuroEngine.getSetting(KEY_AUTO_LYRICS, "true") != "false"
+        _showLyricsOffsetControls = KuroEngine.getSetting("show_lyrics_offset_controls", "false") == "true"
         _vuMeterEnabled = KuroEngine.getSetting(KEY_VU, "true") != "false"
         _blurredBackground = KuroEngine.getSetting(KEY_BLUR, "true") != "false"
         _startFullscreen = KuroEngine.getSetting(KEY_FULLSCREEN, "false") == "true"
@@ -679,6 +682,11 @@ class KuroPlayerViewModel(
         if (enabled != customWindowControls) {
             statusMessage = "Đã lưu. Khởi động lại ứng dụng để áp dụng thanh tiêu đề."
         }
+    }
+
+    fun setShowLyricsOffsetControls(enabled: Boolean) {
+        _showLyricsOffsetControls = enabled
+        putSetting("show_lyrics_offset_controls", enabled.toString())
     }
 
     fun setAutoFetchLyrics(enabled: Boolean) {

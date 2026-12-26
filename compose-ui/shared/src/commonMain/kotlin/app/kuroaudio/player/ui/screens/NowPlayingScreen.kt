@@ -109,6 +109,7 @@ fun NowPlayingScreen(
     showOriginal: Boolean,
     showTransliteration: Boolean,
     showTranslation: Boolean,
+    showLyricsOffsetControls: Boolean,
     canShowTranslation: Boolean,
     translationAvailable: Boolean,
     showQueueTab: Boolean,
@@ -257,6 +258,7 @@ fun NowPlayingScreen(
                     showOriginal = showOriginal,
                     showTransliteration = showTransliteration,
                     showTranslation = showTranslation,
+                    showLyricsOffsetControls = showLyricsOffsetControls,
                     canShowTranslation = canShowTranslation,
                     translationAvailable = translationAvailable,
                     hasTransliteration = hasTransliteration,
@@ -764,6 +766,7 @@ private fun RightPanel(
     showOriginal: Boolean,
     showTransliteration: Boolean,
     showTranslation: Boolean,
+    showLyricsOffsetControls: Boolean,
     canShowTranslation: Boolean,
     translationAvailable: Boolean,
     hasTransliteration: Boolean,
@@ -858,32 +861,34 @@ private fun RightPanel(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(KuroColors.Background.copy(alpha = 0.55f))
-                        .padding(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OffsetPillButton(
-                        label = "-0.1s",
-                        accentColor = accentColor,
-                        onClick = { onAdjustLyricsOffset(-100L) },
-                    )
-                    Text(
-                        text = formatOffsetLabel(lyrics.offsetMs),
-                        color = KuroColors.TextPrimary,
-                        fontSize = 11.sp,
-                        fontFamily = KuroMono,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                    )
-                    OffsetPillButton(
-                        label = "+0.1s",
-                        accentColor = accentColor,
-                        onClick = { onAdjustLyricsOffset(100L) },
-                    )
+                if (showLyricsOffsetControls) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(KuroColors.Background.copy(alpha = 0.55f))
+                            .padding(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OffsetPillButton(
+                            label = "-0.1s",
+                            accentColor = accentColor,
+                            onClick = { onAdjustLyricsOffset(-100L) },
+                        )
+                        Text(
+                            text = formatOffsetLabel(lyrics.offsetMs),
+                            color = KuroColors.TextPrimary,
+                            fontSize = 11.sp,
+                            fontFamily = KuroMono,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        )
+                        OffsetPillButton(
+                            label = "+0.1s",
+                            accentColor = accentColor,
+                            onClick = { onAdjustLyricsOffset(100L) },
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))

@@ -79,6 +79,7 @@ fun SettingsScreen(
     eqState: EqStateModel,
     lyricsTargetLang: String,
     autoFetchLyrics: Boolean,
+    showLyricsOffsetControls: Boolean,
     vuMeterEnabled: Boolean,
     blurredBackground: Boolean,
     startFullscreen: Boolean,
@@ -96,6 +97,7 @@ fun SettingsScreen(
     onRemoveFolder: (String) -> Unit,
     onSetTargetLang: (String) -> Unit,
     onSetAutoFetchLyrics: (Boolean) -> Unit,
+    onSetShowLyricsOffsetControls: (Boolean) -> Unit,
     onClearLyricsCache: () -> Unit,
     onOpenEq: () -> Unit,
     onSetEqEnabled: (Boolean) -> Unit,
@@ -389,6 +391,16 @@ fun SettingsScreen(
                             KuroSwitch(
                                 checked = autoFetchLyrics,
                                 onCheckedChange = onSetAutoFetchLyrics,
+                                accent = accentColor,
+                            )
+                        }
+                        SettingRow(
+                            title = "Hiện nút chỉnh lệch lời",
+                            subtitle = "Hiển thị cụm -0.1s | 0.0s | +0.1s trên thanh công cụ màn Lời.",
+                        ) {
+                            KuroSwitch(
+                                checked = showLyricsOffsetControls,
+                                onCheckedChange = onSetShowLyricsOffsetControls,
                                 accent = accentColor,
                             )
                         }
