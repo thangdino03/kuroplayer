@@ -31,16 +31,42 @@ mod imp {
         Float32,
     }
 
+    struct ComGuard {
+        should_uninit: bool,
+    }
+
+    impl ComGuard {
+        unsafe fn init() -> Self {
+            let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+            // S_OK (0) or S_FALSE (1) means this thread owns a COM init refcount.
+            // RPC_E_CHANGED_MODE means COM is already initialized on this thread.
+            Self {
+                should_uninit: hr.is_ok(),
+            }
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.should_uninit {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+    }
+
     pub struct WasapiOutput {
-        audio_client: IAudioClient,
         render_client: IAudioRenderClient,
+        audio_client: IAudioClient,
         buffer_frame_count: u32,
         channels: u16,
         sample_rate_hz: u32,
         bit_depth: u32,
         render_format: RenderFormat,
         is_exclusive: bool,
-        com_initialized: bool,
+        // Dropped last so CoUninitialize() runs after all COM interfaces are released.
+        _com_guard: ComGuard,
     }
 
     impl WasapiOutput {
@@ -50,8 +76,7 @@ mod imp {
             requested_bit_depth: u32,
         ) -> Result<Self, String> {
             unsafe {
-                let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
-                let com_initialized = hr.is_ok();
+                let com_guard = ComGuard::init();
 
                 let enumerator: IMMDeviceEnumerator =
                     CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
@@ -108,8 +133,9 @@ mod imp {
                             .map_err(|e| format!("WASAPI GetMixFormat failed: {e}"))?;
                         let mix = *mix_ptr;
                         let is_ext_float = if mix.wFormatTag == WAVE_FORMAT_EXTENSIBLE_TAG {
-                            let ext = *(mix_ptr as *const WAVEFORMATEXTENSIBLE);
-                            ext.SubFormat == SUBTYPE_IEEE_FLOAT
+                            let ext_ptr = mix_ptr as *const WAVEFORMATEXTENSIBLE;
+                            let sub_format = ptr::addr_of!((*ext_ptr).SubFormat).read_unaligned();
+                            sub_format == SUBTYPE_IEEE_FLOAT
                         } else {
                             false
                         };
@@ -157,15 +183,15 @@ mod imp {
                     .map_err(|e| format!("WASAPI Start failed: {e}"))?;
 
                 Ok(Self {
-                    audio_client,
                     render_client,
+                    audio_client,
                     buffer_frame_count,
                     channels: out_channels,
                     sample_rate_hz,
                     bit_depth,
                     render_format,
                     is_exclusive,
-                    com_initialized,
+                    _com_guard: com_guard,
                 })
             }
         }
@@ -236,9 +262,6 @@ mod imp {
         fn drop(&mut self) {
             unsafe {
                 let _ = self.audio_client.Stop();
-                if self.com_initialized {
-                    CoUninitialize();
-                }
             }
         }
     }

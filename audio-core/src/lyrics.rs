@@ -153,7 +153,7 @@ fn read_embedded_lyrics(path: &Path) -> Option<String> {
         .or_else(|_| Probe::open(path)?.guess_file_type()?.read())
         .ok()?;
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag())?;
-    tag.get_string(&ItemKey::Lyrics).map(|s| s.to_string())
+    tag.get_string(ItemKey::Lyrics).map(|s| s.to_string())
 }
 
 fn parse_lrc(content: &str) -> (Vec<LyricLine>, i64) {

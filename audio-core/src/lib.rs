@@ -478,17 +478,22 @@ pub fn play_track(track_path: String) -> Result<TrackInfo, AudioEngineError> {
         *dbk = backend_name;
     }
 
-    let mut sink = PlatformSink::open(
-        track_for_thread.sample_rate_hz.max(8_000),
-        track_for_thread.channels.max(1) as u16,
-        track_for_thread.bit_depth,
-    );
-    {
-        let mut out_guard = PLAYBACK.output_info.lock().unwrap_or_else(|e| e.into_inner());
-        *out_guard = sink.output_info();
-    }
+    let (tx_out_info, rx_out_info) = std::sync::mpsc::sync_channel::<OutputDeviceInfo>(1);
 
     let handle = thread::spawn(move || {
+        // Initialize WASAPI/Android sink inside the audio thread so non-Send COM types never cross threads.
+        let mut sink = PlatformSink::open(
+            track_for_thread.sample_rate_hz.max(8_000),
+            track_for_thread.channels.max(1) as u16,
+            track_for_thread.bit_depth,
+        );
+        let out_info = sink.output_info();
+        {
+            let mut out_guard = PLAYBACK.output_info.lock().unwrap_or_else(|e| e.into_inner());
+            *out_guard = out_info.clone();
+        }
+        let _ = tx_out_info.send(out_info);
+
         let mut yielded_any = false;
         let mut clock_origin = Instant::now();
         let mut frames_since_origin = 0u64;
@@ -592,6 +597,8 @@ pub fn play_track(track_path: String) -> Result<TrackInfo, AudioEngineError> {
             PLAYBACK.position_ms.store(0, Ordering::Relaxed);
         }
     });
+
+    let _ = rx_out_info.recv();
 
     let mut worker_guard = PLAYBACK.worker.lock().unwrap_or_else(|e| e.into_inner());
     *worker_guard = Some(handle);
