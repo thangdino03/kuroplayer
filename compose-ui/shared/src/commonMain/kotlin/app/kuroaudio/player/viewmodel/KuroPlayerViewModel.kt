@@ -155,28 +155,28 @@ class KuroPlayerViewModel(
         private set
 
     // ---------------- Persisted settings ----------------
-    var vuMeterEnabled by mutableStateOf(true)
-        private set
-    var blurredBackground by mutableStateOf(true)
-        private set
-    var startFullscreen by mutableStateOf(false)
-        private set
+    private var _vuMeterEnabled by mutableStateOf(true)
+    val vuMeterEnabled: Boolean get() = _vuMeterEnabled
+    private var _blurredBackground by mutableStateOf(true)
+    val blurredBackground: Boolean get() = _blurredBackground
+    private var _startFullscreen by mutableStateOf(false)
+    val startFullscreen: Boolean get() = _startFullscreen
     /** Custom title bar actually applied to the window at launch (read-only during runtime). */
     var customWindowControls by mutableStateOf(isWindowsPlatform)
         private set
     /** Persisted preference shown in Settings; takes effect after an app restart. */
     var preferredCustomWindowControls by mutableStateOf(isWindowsPlatform)
         private set
-    var autoFetchLyrics by mutableStateOf(true)
-        private set
-    var lyricsTargetLang by mutableStateOf(systemLanguageCode())
-        private set
+    private var _autoFetchLyrics by mutableStateOf(true)
+    val autoFetchLyrics: Boolean get() = _autoFetchLyrics
+    private var _lyricsTargetLang by mutableStateOf(systemLanguageCode())
+    val lyricsTargetLang: String get() = _lyricsTargetLang
     var shuffleEnabled by mutableStateOf(false)
         private set
     var repeatMode by mutableStateOf(RepeatMode.OFF)
         private set
-    var isFullscreen by mutableStateOf(false)
-        private set
+    private var _isFullscreen by mutableStateOf(false)
+    val isFullscreen: Boolean get() = _isFullscreen
 
     // ---------------- Lyrics ----------------
     var lyrics by mutableStateOf(
@@ -229,10 +229,10 @@ class KuroPlayerViewModel(
 
     private fun loadSettings() {
         lyricsTargetLang = KuroEngine.getSetting(KEY_TARGET_LANG, systemLanguageCode()) ?: systemLanguageCode()
-        autoFetchLyrics = KuroEngine.getSetting(KEY_AUTO_LYRICS, "true") != "false"
-        vuMeterEnabled = KuroEngine.getSetting(KEY_VU, "true") != "false"
-        blurredBackground = KuroEngine.getSetting(KEY_BLUR, "true") != "false"
-        startFullscreen = KuroEngine.getSetting(KEY_FULLSCREEN, "false") == "true"
+        _autoFetchLyrics = KuroEngine.getSetting(KEY_AUTO_LYRICS, "true") != "false"
+        _vuMeterEnabled = KuroEngine.getSetting(KEY_VU, "true") != "false"
+        _blurredBackground = KuroEngine.getSetting(KEY_BLUR, "true") != "false"
+        _startFullscreen = KuroEngine.getSetting(KEY_FULLSCREEN, "false") == "true"
         val customControls = isWindowsPlatform &&
             KuroEngine.getSetting(KEY_CUSTOM_WINDOW, "true") != "false"
         customWindowControls = customControls
@@ -647,7 +647,7 @@ class KuroPlayerViewModel(
     }
 
     fun setVuMeterEnabled(enabled: Boolean) {
-        vuMeterEnabled = enabled
+        _vuMeterEnabled = enabled
         putSetting(KEY_VU, enabled.toString())
         saveVuMeterEnabled(dbPath, enabled)
         if (!enabled) {
@@ -656,12 +656,12 @@ class KuroPlayerViewModel(
     }
 
     fun setBlurredBackground(enabled: Boolean) {
-        blurredBackground = enabled
+        _blurredBackground = enabled
         putSetting(KEY_BLUR, enabled.toString())
     }
 
     fun setStartFullscreen(enabled: Boolean) {
-        startFullscreen = enabled
+        _startFullscreen = enabled
         putSetting(KEY_FULLSCREEN, enabled.toString())
     }
 
@@ -675,7 +675,7 @@ class KuroPlayerViewModel(
     }
 
     fun setAutoFetchLyrics(enabled: Boolean) {
-        autoFetchLyrics = enabled
+        _autoFetchLyrics = enabled
         putSetting(KEY_AUTO_LYRICS, enabled.toString())
         if (!enabled) {
             lyricsJob?.cancel()
@@ -690,7 +690,7 @@ class KuroPlayerViewModel(
     }
 
     fun setLyricsTargetLang(lang: String) {
-        lyricsTargetLang = lang
+        _lyricsTargetLang = lang
         putSetting(KEY_TARGET_LANG, lang)
         lyrics = lyrics.copy(targetLanguage = lang)
         playbackState.currentTrack?.let { track ->
@@ -700,7 +700,7 @@ class KuroPlayerViewModel(
     }
 
     fun setFullscreen(fullscreen: Boolean) {
-        isFullscreen = fullscreen
+        _isFullscreen = fullscreen
         KuroWindowBridge.setFullscreen?.invoke(fullscreen)
     }
 
