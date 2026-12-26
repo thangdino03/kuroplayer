@@ -151,3 +151,16 @@ actual fun defaultLibraryDbPath(): String {
     if (!dir.exists()) dir.mkdirs()
     return File(dir, "kuroaudio_library.db").absolutePath
 }
+
+actual fun loadVuMeterEnabled(dbPath: String): Boolean = runCatching {
+    val prefFile = File(File(dbPath).parentFile ?: File("."), "vu_enabled.txt")
+    if (prefFile.isFile) prefFile.readText().trim().toBooleanStrictOrNull() ?: true else true
+}.getOrDefault(true)
+
+actual fun saveVuMeterEnabled(dbPath: String, enabled: Boolean) {
+    runCatching {
+        val prefFile = File(File(dbPath).parentFile ?: File("."), "vu_enabled.txt")
+        prefFile.parentFile?.mkdirs()
+        prefFile.writeText(enabled.toString())
+    }
+}

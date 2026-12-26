@@ -100,6 +100,8 @@ internal expect fun nativeGetLyrics(
 ): LyricsSnapshot
 internal expect fun nativeAdjustLyricsOffset(trackPath: String, deltaMs: Long): Long
 expect fun defaultLibraryDbPath(): String
+expect fun loadVuMeterEnabled(dbPath: String): Boolean
+expect fun saveVuMeterEnabled(dbPath: String, enabled: Boolean)
 
 /**
  * Multiplatform bridge to the Rust `audio-core` engine via UniFFI.

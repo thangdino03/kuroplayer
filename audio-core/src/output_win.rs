@@ -8,19 +8,20 @@ mod imp {
     use std::slice;
     use std::thread;
     use std::time::Duration;
+    use windows::core::GUID;
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator,
         MMDeviceEnumerator, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED,
-        WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
+        WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
     };
-    use windows::Win32::Media::KernelStreaming::{
-        KSDATAFORMAT_SUBTYPE_PCM, WAVE_FORMAT_EXTENSIBLE,
-    };
-    use windows::Win32::Media::Multimedia::KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
         COINIT_MULTITHREADED,
     };
+
+    const WAVE_FORMAT_EXTENSIBLE_TAG: u16 = 0xFFFE;
+    const SUBTYPE_PCM: GUID = GUID::from_u128(0x00000001_0000_0010_8000_00aa00389b71);
+    const SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum RenderFormat {
@@ -106,6 +107,13 @@ mod imp {
                             .GetMixFormat()
                             .map_err(|e| format!("WASAPI GetMixFormat failed: {e}"))?;
                         let mix = *mix_ptr;
+                        let is_ext_float = if mix.wFormatTag == WAVE_FORMAT_EXTENSIBLE_TAG {
+                            let ext = *(mix_ptr as *const WAVEFORMATEXTENSIBLE);
+                            ext.SubFormat == SUBTYPE_IEEE_FLOAT
+                        } else {
+                            false
+                        };
+
                         let init_res = audio_client.Initialize(
                             AUDCLNT_SHAREMODE_SHARED,
                             0,
@@ -117,17 +125,12 @@ mod imp {
                         CoTaskMemFree(Some(mix_ptr as *const _));
                         init_res.map_err(|e| format!("WASAPI Shared Initialize failed: {e}"))?;
 
-                        let rf = if mix.wFormatTag == WAVE_FORMAT_EXTENSIBLE as u16 {
-                            let ext = *(mix_ptr as *const WAVEFORMATEXTENSIBLE);
-                            if ext.SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT {
-                                RenderFormat::Float32
-                            } else if mix.wBitsPerSample == 16 {
-                                RenderFormat::Pcm16
-                            } else {
-                                RenderFormat::Pcm32
-                            }
+                        let rf = if is_ext_float {
+                            RenderFormat::Float32
                         } else if mix.wBitsPerSample == 16 {
                             RenderFormat::Pcm16
+                        } else if mix.wFormatTag == WAVE_FORMAT_EXTENSIBLE_TAG {
+                            RenderFormat::Pcm32
                         } else {
                             RenderFormat::Float32
                         };
@@ -246,13 +249,12 @@ mod imp {
         let avg_bytes = sample_rate * block_align as u32;
         let channel_mask = match channels {
             1 => 0x4,
-            2 => 0x3,
             _ => 0x3,
         };
 
         WAVEFORMATEXTENSIBLE {
             Format: WAVEFORMATEX {
-                wFormatTag: WAVE_FORMAT_EXTENSIBLE as u16,
+                wFormatTag: WAVE_FORMAT_EXTENSIBLE_TAG,
                 nChannels: channels,
                 nSamplesPerSec: sample_rate,
                 nAvgBytesPerSec: avg_bytes,
@@ -261,11 +263,11 @@ mod imp {
                 cbSize: (std::mem::size_of::<WAVEFORMATEXTENSIBLE>()
                     - std::mem::size_of::<WAVEFORMATEX>()) as u16,
             },
-            Samples: windows::Win32::Media::Audio::WAVEFORMATEXTENSIBLE_0 {
+            Samples: WAVEFORMATEXTENSIBLE_0 {
                 wValidBitsPerSample: bits,
             },
             dwChannelMask: channel_mask,
-            SubFormat: KSDATAFORMAT_SUBTYPE_PCM,
+            SubFormat: SUBTYPE_PCM,
         }
     }
 

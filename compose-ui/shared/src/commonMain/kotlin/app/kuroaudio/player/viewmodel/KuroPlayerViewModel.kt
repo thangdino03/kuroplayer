@@ -12,6 +12,8 @@ import app.kuroaudio.player.bridge.PlaybackSnapshot
 import app.kuroaudio.player.bridge.TrackModel
 import app.kuroaudio.player.bridge.VuSnapshot
 import app.kuroaudio.player.bridge.defaultLibraryDbPath
+import app.kuroaudio.player.bridge.loadVuMeterEnabled
+import app.kuroaudio.player.bridge.saveVuMeterEnabled
 import app.kuroaudio.player.ui.theme.KuroColors
 import app.kuroaudio.player.ui.theme.decodeCoverImageBitmap
 import app.kuroaudio.player.ui.theme.extractAccentColor
@@ -22,7 +24,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
 
 enum class MainNavTab(val title: String) {
     LIBRARY("Thư viện"),
@@ -36,10 +37,9 @@ enum class LibrarySubTab(val title: String) {
 }
 
 class KuroPlayerViewModel(
-    dbPath: String = defaultLibraryDbPath(),
+    private val dbPath: String = defaultLibraryDbPath(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val vuPrefFile = File(File(dbPath).parentFile ?: File("."), "vu_enabled.txt")
     private var pollingJob: Job? = null
     private var lastLoadedTrackPath: String? = null
 
@@ -79,7 +79,7 @@ class KuroPlayerViewModel(
 
     var vuLevels by mutableStateOf(VuSnapshot(-60f, -60f, -60f, -60f))
         private set
-    var vuMeterEnabled by mutableStateOf(loadVuPref())
+    var vuMeterEnabled by mutableStateOf(loadVuMeterEnabled(dbPath))
         private set
 
     var lyrics by mutableStateOf(LyricsSnapshot(emptyList(), 0L, "None"))
@@ -146,7 +146,7 @@ class KuroPlayerViewModel(
 
     fun toggleVuMeter() {
         vuMeterEnabled = !vuMeterEnabled
-        saveVuPref(vuMeterEnabled)
+        saveVuMeterEnabled(dbPath, vuMeterEnabled)
         if (!vuMeterEnabled) {
             vuLevels = VuSnapshot(-60f, -60f, -60f, -60f)
         }
@@ -295,17 +295,6 @@ class KuroPlayerViewModel(
                     delay(150L)
                 }
             }
-        }
-    }
-
-    private fun loadVuPref(): Boolean = runCatching {
-        if (vuPrefFile.isFile) vuPrefFile.readText().trim().toBooleanStrictOrNull() ?: true else true
-    }.getOrDefault(true)
-
-    private fun saveVuPref(enabled: Boolean) {
-        runCatching {
-            vuPrefFile.parentFile?.mkdirs()
-            vuPrefFile.writeText(enabled.toString())
         }
     }
 }
