@@ -1,5 +1,6 @@
 //! Multi-source synchronized lyrics fetcher (Local .lrc -> Embedded -> LRCLIB -> NetEase -> QQ Music)
-//! with offline Pinyin/Romaji transliteration, Vietnamese translation, and 3-tier `.lrc` caching.
+//! with robust markup stripping, language detection, offline/online transliteration,
+//! target-language-aware translation and clean `.lrc` caching.
 
 use lofty::file::TaggedFileExt;
 use lofty::probe::Probe;
@@ -27,10 +28,240 @@ pub struct LyricsResult {
     pub lines: Vec<LyricLine>,
     pub offset_ms: i64,
     pub source: String,
+    /// Language detected from the original lyric text (ISO-639-1, e.g. `vi`, `en`, `zh`, `ja`).
+    pub detected_language: String,
+    /// Target translation language requested by the UI/settings.
+    pub target_language: String,
+    /// True when at least one line has a non-empty translation different from the original.
+    pub has_translation: bool,
 }
 
 pub fn sidecar_lrc_path(track_path: &Path) -> PathBuf {
     track_path.with_extension("lrc")
+}
+
+fn is_timestamp_inner(s: &str) -> bool {
+    let trimmed = s.trim();
+    let Some((m, rest)) = trimmed.split_once(':') else {
+        return false;
+    };
+    let m_ok = !m.is_empty() && m.len() <= 3 && m.chars().all(|c| c.is_ascii_digit());
+    if !m_ok {
+        return false;
+    }
+    if let Some((sec, frac)) = rest.split_once('.') {
+        return !sec.is_empty()
+            && sec.len() <= 2
+            && sec.chars().all(|c| c.is_ascii_digit())
+            && !frac.is_empty()
+            && frac.len() <= 4
+            && frac.chars().all(|c| c.is_ascii_digit());
+    }
+    !rest.is_empty() && rest.len() <= 2 && rest.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Removes karaoke/word tags `<mm:ss.xx>` and inline timestamps `[mm:ss.xx]` anywhere in text.
+pub fn strip_inline_timestamps(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '<' || ch == '[' {
+            let close = if ch == '<' { '>' } else { ']' };
+            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == close) {
+                let inner: String = chars[i + 1..i + 1 + rel_end].iter().collect();
+                if is_timestamp_inner(&inner) {
+                    i += rel_end + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn has_cjk(text: &str) -> bool {
+    text.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
+}
+
+fn has_kana(text: &str) -> bool {
+    text.chars().any(|c| ('\u{3040}'..='\u{30FF}').contains(&c))
+}
+
+fn has_hangul(text: &str) -> bool {
+    text.chars().any(|c| ('\u{AC00}'..='\u{D7A3}').contains(&c))
+}
+
+fn has_thai(text: &str) -> bool {
+    text.chars().any(|c| ('\u{0E00}'..='\u{0E7F}').contains(&c))
+}
+
+fn has_cyrillic(text: &str) -> bool {
+    text.chars().any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
+}
+
+fn has_arabic(text: &str) -> bool {
+    text.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
+}
+
+fn has_greek(text: &str) -> bool {
+    text.chars().any(|c| ('\u{0370}'..='\u{03FF}').contains(&c))
+}
+
+fn has_vietnamese_chars(text: &str) -> bool {
+    text.chars().any(|c| {
+        ('\u{1EA0}'..='\u{1EF9}').contains(&c)
+            || matches!(c, 'ă' | 'Ă' | 'â' | 'Â' | 'đ' | 'Đ' | 'ê' | 'Ê' | 'ô' | 'Ô' | 'ơ' | 'Ơ' | 'ư' | 'Ư')
+    })
+}
+
+fn latin_word_score(text_lower: &str, words: &[&str]) -> usize {
+    text_lower
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| words.contains(w))
+        .count()
+}
+
+/// Lightweight language detection based on dominant script and Latin stopwords.
+pub fn detect_language(lines: &[LyricLine]) -> String {
+    let sample: String = lines
+        .iter()
+        .filter(|l| !l.original.is_empty())
+        .take(24)
+        .map(|l| l.original.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if sample.trim().is_empty() {
+        return "und".to_string();
+    }
+    if has_hangul(&sample) && !has_cjk(&sample) {
+        return "ko".to_string();
+    }
+    if has_kana(&sample) {
+        return "ja".to_string();
+    }
+    if has_cjk(&sample) {
+        return "zh".to_string();
+    }
+    if has_thai(&sample) {
+        return "th".to_string();
+    }
+    if has_cyrillic(&sample) {
+        return "ru".to_string();
+    }
+    if has_arabic(&sample) {
+        return "ar".to_string();
+    }
+    if has_greek(&sample) {
+        return "el".to_string();
+    }
+    if has_vietnamese_chars(&sample) {
+        return "vi".to_string();
+    }
+    let lower = sample.to_lowercase();
+    let vi_stop = [
+        "và", "của", "không", "người", "tôi", "anh", "em", "yêu", "được", "trong", "đã", "là",
+        "có", "cho", "một", "này", "đến", "với", "những", "khi", "lòng", "tim", "đời", "nhau",
+    ];
+    let en_stop = [
+        "the", "and", "you", "that", "with", "have", "this", "from", "they", "know", "love",
+        "your", "i'm", "don't", "it's", "we're", "want", "never", "all", "are", "was", "for",
+    ];
+    let es_stop = ["que", "los", "las", "por", "para", "con", "una", "como", "pero", "más"];
+    let fr_stop = ["les", "des", "une", "dans", "pour", "pas", "vous", "nous", "avec", "sur"];
+    let pt_stop = ["não", "uma", "com", "para", "você", "meu", "minha", "coração", "amor"];
+    let scores = [
+        ("vi", latin_word_score(&lower, &vi_stop)),
+        ("en", latin_word_score(&lower, &en_stop)),
+        ("es", latin_word_score(&lower, &es_stop)),
+        ("fr", latin_word_score(&lower, &fr_stop)),
+        ("pt", latin_word_score(&lower, &pt_stop)),
+    ];
+    let (best, best_score) = scores
+        .iter()
+        .copied()
+        .max_by_key(|(_, s)| *s)
+        .unwrap_or(("en", 0));
+    if best_score >= 2 {
+        best.to_string()
+    } else {
+        "en".to_string()
+    }
+}
+
+fn normalize_target_lang(lang: &str) -> String {
+    let trimmed = lang.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        "vi".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn clean_line(mut line: LyricLine) -> LyricLine {
+    line.original = strip_inline_timestamps(&line.original);
+    line.transliteration = strip_inline_timestamps(&line.transliteration);
+    line.translation = strip_inline_timestamps(&line.translation);
+    if line.transliteration == line.original {
+        line.transliteration.clear();
+    }
+    if line.translation == line.original {
+        line.translation.clear();
+    }
+    line
+}
+
+fn clean_all(lines: &mut [LyricLine]) -> bool {
+    let mut dirty = false;
+    for l in lines.iter_mut() {
+        let before = (
+            l.original.clone(),
+            l.transliteration.clone(),
+            l.translation.clone(),
+        );
+        let cleaned = clean_line(l.clone());
+        l.original = cleaned.original;
+        l.transliteration = cleaned.transliteration;
+        l.translation = cleaned.translation;
+        if (l.original.clone(), l.transliteration.clone(), l.translation.clone()) != before {
+            dirty = true;
+        }
+    }
+    dirty
+}
+
+fn has_translation(lines: &[LyricLine]) -> bool {
+    lines
+        .iter()
+        .any(|l| !l.translation.is_empty() && l.translation != l.original)
+}
+
+fn finalize_result(
+    mut lines: Vec<LyricLine>,
+    offset_ms: i64,
+    source: &str,
+    target_lang: &str,
+) -> LyricsResult {
+    clean_all(&mut lines);
+    let target = normalize_target_lang(target_lang);
+    let detected = detect_language(&lines);
+    if detected == target {
+        // Source and target languages match: never show a duplicate translation.
+        for l in lines.iter_mut() {
+            l.translation.clear();
+        }
+    }
+    LyricsResult {
+        has_translation: has_translation(&lines),
+        lines,
+        offset_ms,
+        source: source.to_string(),
+        detected_language: detected,
+        target_language: target,
+    }
 }
 
 /// Fetches 3-tier synchronized lyrics following priority:
@@ -41,26 +272,35 @@ pub fn fetch_lyrics(
     artist: &str,
     album: &str,
     duration_ms: u64,
+    target_lang: &str,
+    auto_translate: bool,
 ) -> LyricsResult {
     let lrc_path = sidecar_lrc_path(track_path);
+    let target = normalize_target_lang(target_lang);
 
-    // 1. Local `.lrc` sidecar file
+    // 1. Local `.lrc` sidecar file (strip stale markup & enrich missing Romanization).
     if lrc_path.is_file() {
         if let Ok(content) = fs::read_to_string(&lrc_path) {
             let (mut lines, offset_ms) = parse_lrc(&content);
             if !lines.is_empty() {
-                let needs_enrichment = lines
+                let mut dirty = clean_all(&mut lines);
+                let detected = detect_language(&lines);
+                let need_tr = lines
                     .iter()
-                    .any(|l| !l.original.is_empty() && l.transliteration.is_empty() && l.translation.is_empty());
-                if needs_enrichment {
-                    enrich_lines(&mut lines);
+                    .any(|l| !l.original.is_empty() && l.transliteration.is_empty());
+                let need_translation = auto_translate
+                    && detected != target
+                    && lines
+                        .iter()
+                        .any(|l| !l.original.is_empty() && l.translation.is_empty());
+                if need_tr || need_translation {
+                    enrich_lines(&mut lines, &target, false, need_translation);
+                    dirty = true;
+                }
+                if dirty {
                     let _ = save_lrc(&lrc_path, &lines, offset_ms);
                 }
-                return LyricsResult {
-                    lines,
-                    offset_ms,
-                    source: "Local .lrc".to_string(),
-                };
+                return finalize_result(lines, offset_ms, "Local .lrc", &target);
             }
         }
     }
@@ -72,13 +312,12 @@ pub fn fetch_lyrics(
             lines = parse_plain_lyrics(&embedded);
         }
         if !lines.is_empty() {
-            enrich_lines(&mut lines);
+            clean_all(&mut lines);
+            let detected = detect_language(&lines);
+            let do_translate = auto_translate && detected != target;
+            enrich_lines(&mut lines, &target, true, do_translate);
             let _ = save_lrc(&lrc_path, &lines, offset_ms);
-            return LyricsResult {
-                lines,
-                offset_ms,
-                source: "Embedded".to_string(),
-            };
+            return finalize_result(lines, offset_ms, "Embedded", &target);
         }
     }
 
@@ -89,13 +328,12 @@ pub fn fetch_lyrics(
             lines = parse_plain_lyrics(&raw_lrc);
         }
         if !lines.is_empty() {
-            enrich_lines(&mut lines);
+            clean_all(&mut lines);
+            let detected = detect_language(&lines);
+            let do_translate = auto_translate && detected != target;
+            enrich_lines(&mut lines, &target, true, do_translate);
             let _ = save_lrc(&lrc_path, &lines, offset_ms);
-            return LyricsResult {
-                lines,
-                offset_ms,
-                source: "LRCLIB".to_string(),
-            };
+            return finalize_result(lines, offset_ms, "LRCLIB", &target);
         }
     }
 
@@ -103,13 +341,12 @@ pub fn fetch_lyrics(
     if let Some(raw_lrc) = fetch_from_netease(title, artist, duration_ms) {
         let (mut lines, offset_ms) = parse_lrc(&raw_lrc);
         if !lines.is_empty() {
-            enrich_lines(&mut lines);
+            clean_all(&mut lines);
+            let detected = detect_language(&lines);
+            let do_translate = auto_translate && detected != target;
+            enrich_lines(&mut lines, &target, true, do_translate);
             let _ = save_lrc(&lrc_path, &lines, offset_ms);
-            return LyricsResult {
-                lines,
-                offset_ms,
-                source: "NetEase".to_string(),
-            };
+            return finalize_result(lines, offset_ms, "NetEase", &target);
         }
     }
 
@@ -117,13 +354,12 @@ pub fn fetch_lyrics(
     if let Some(raw_lrc) = fetch_from_qq(title, artist, duration_ms) {
         let (mut lines, offset_ms) = parse_lrc(&raw_lrc);
         if !lines.is_empty() {
-            enrich_lines(&mut lines);
+            clean_all(&mut lines);
+            let detected = detect_language(&lines);
+            let do_translate = auto_translate && detected != target;
+            enrich_lines(&mut lines, &target, true, do_translate);
             let _ = save_lrc(&lrc_path, &lines, offset_ms);
-            return LyricsResult {
-                lines,
-                offset_ms,
-                source: "QQ Music".to_string(),
-            };
+            return finalize_result(lines, offset_ms, "QQ Music", &target);
         }
     }
 
@@ -131,10 +367,46 @@ pub fn fetch_lyrics(
         lines: Vec::new(),
         offset_ms: 0,
         source: "None".to_string(),
+        detected_language: "und".to_string(),
+        target_language: target,
+        has_translation: false,
     }
 }
 
-/// Adjusts `[offset:...]` in the sidecar `.lrc` file by `delta_ms` (e.g., ±100ms) and persists it.
+/// Translates & transliterates existing lines on demand (e.g. when user toggles `Dịch`)
+/// and persists a clean cache. Only clean plain text is sent to translation services.
+pub fn translate_existing_lyrics(
+    track_path: &Path,
+    mut lines: Vec<LyricLine>,
+    offset_ms: i64,
+    target_lang: &str,
+) -> Vec<LyricLine> {
+    if lines.is_empty() {
+        return lines;
+    }
+    let target = normalize_target_lang(target_lang);
+    clean_all(&mut lines);
+    let detected = detect_language(&lines);
+    let need_tr = lines
+        .iter()
+        .any(|l| !l.original.is_empty() && l.transliteration.is_empty());
+    let need_translation = detected != target
+        && lines
+            .iter()
+            .any(|l| !l.original.is_empty() && l.translation.is_empty());
+    if detected == target {
+        for l in lines.iter_mut() {
+            l.translation.clear();
+        }
+    }
+    if need_tr || need_translation {
+        enrich_lines(&mut lines, &target, need_tr, need_translation);
+        let _ = save_lrc(&sidecar_lrc_path(track_path), &lines, offset_ms);
+    }
+    lines
+}
+
+/// Adjusts `[offset:...]` in the sidecar `.lrc` file by `delta_ms` and persists it.
 pub fn adjust_offset(track_path: &Path, delta_ms: i64) -> Result<i64, String> {
     let lrc_path = sidecar_lrc_path(track_path);
     if !lrc_path.is_file() {
@@ -146,6 +418,15 @@ pub fn adjust_offset(track_path: &Path, delta_ms: i64) -> Result<i64, String> {
     let new_offset = current_offset + delta_ms;
     save_lrc(&lrc_path, &lines, new_offset)?;
     Ok(new_offset)
+}
+
+/// Removes the sidecar `.lrc` cache for a single track.
+pub fn clear_cache_file(track_path: &Path) -> Result<(), String> {
+    let lrc_path = sidecar_lrc_path(track_path);
+    if lrc_path.is_file() {
+        fs::remove_file(&lrc_path).map_err(|e| format!("Failed to remove .lrc cache: {e}"))?;
+    }
+    Ok(())
 }
 
 fn read_embedded_lyrics(path: &Path) -> Option<String> {
@@ -193,7 +474,7 @@ fn parse_lrc(content: &str) -> (Vec<LyricLine>, i64) {
             continue;
         }
 
-        let text = remaining.trim();
+        let raw_text = remaining.trim();
         for ts in timestamps {
             let entry = map.entry(ts).or_insert_with(|| LyricLine {
                 timestamp_ms: ts,
@@ -202,28 +483,49 @@ fn parse_lrc(content: &str) -> (Vec<LyricLine>, i64) {
                 translation: String::new(),
             });
 
-            if let Some(tr) = text.strip_prefix("[tr]") {
-                entry.transliteration = tr.trim().to_string();
-            } else if let Some(vi) = text.strip_prefix("[vi]") {
-                entry.translation = vi.trim().to_string();
+            if let Some(tr) = raw_text.strip_prefix("[tr]") {
+                let cleaned = strip_inline_timestamps(tr);
+                if !cleaned.is_empty() {
+                    entry.transliteration = cleaned;
+                }
+            } else if let Some(vi) = raw_text.strip_prefix("[vi]") {
+                let cleaned = strip_inline_timestamps(vi);
+                if !cleaned.is_empty() {
+                    entry.translation = cleaned;
+                }
             } else if entry.original.is_empty() {
-                entry.original = text.to_string();
+                entry.original = strip_inline_timestamps(raw_text);
             }
         }
     }
 
-    (map.into_values().collect(), offset_ms)
+    let mut lines: Vec<LyricLine> = map
+        .into_values()
+        .map(clean_line)
+        .filter(|l| !l.original.is_empty() || !l.transliteration.is_empty() || !l.translation.is_empty())
+        .collect();
+    // Drop metadata-only header lines such as "作词 : ..." left by providers? Keep them; they are
+    // legitimate timed lines in many LRC files.
+    for l in lines.iter_mut() {
+        if l.translation == l.original {
+            l.translation.clear();
+        }
+        if l.transliteration == l.original {
+            l.transliteration.clear();
+        }
+    }
+    (lines, offset_ms)
 }
 
 fn parse_plain_lyrics(content: &str) -> Vec<LyricLine> {
     content
         .lines()
-        .map(str::trim)
+        .map(|l| strip_inline_timestamps(l.trim()))
         .filter(|l| !l.is_empty())
         .enumerate()
         .map(|(i, l)| LyricLine {
             timestamp_ms: (i as u64) * 3_000,
-            original: l.to_string(),
+            original: l,
             transliteration: String::new(),
             translation: String::new(),
         })
@@ -237,9 +539,10 @@ fn parse_timestamp_ms(tag: &str) -> Option<u64> {
         let secs: u64 = s.trim().parse().ok()?;
         let f_trim = f.trim();
         let ms = match f_trim.len() {
+            0 => 0,
             1 => f_trim.parse::<u64>().ok()? * 100,
             2 => f_trim.parse::<u64>().ok()? * 10,
-            _ => f_trim[..3].parse::<u64>().ok()?,
+            _ => f_trim.get(..3)?.parse::<u64>().ok()?,
         };
         (secs, ms)
     } else {
@@ -258,51 +561,116 @@ fn format_timestamp(ms: u64) -> String {
 fn save_lrc(path: &Path, lines: &[LyricLine], offset_ms: i64) -> Result<(), String> {
     let mut out = String::new();
     out.push_str(&format!("[offset:{offset_ms}]\n"));
-    for l in lines {
+    for raw in lines {
+        let l = clean_line(raw.clone());
         let ts = format_timestamp(l.timestamp_ms);
         out.push_str(&format!("{ts}{}\n", l.original));
-        if !l.transliteration.is_empty() {
+        if !l.transliteration.is_empty() && l.transliteration != l.original {
             out.push_str(&format!("{ts}[tr]{}\n", l.transliteration));
         }
-        if !l.translation.is_empty() {
+        if !l.translation.is_empty() && l.translation != l.original {
             out.push_str(&format!("{ts}[vi]{}\n", l.translation));
         }
     }
     fs::write(path, out).map_err(|e| format!("Failed to write .lrc file: {e}"))
 }
 
-fn enrich_lines(lines: &mut [LyricLine]) {
-    for line in lines.iter_mut() {
-        if line.transliteration.is_empty() && !line.original.is_empty() {
-            line.transliteration = transliterate_offline(&line.original);
+fn enrich_lines(lines: &mut [LyricLine], target_lang: &str, do_transliteration: bool, do_translation: bool) {
+    clean_all(lines);
+
+    if do_transliteration {
+        let mut need_online_romanize: Vec<usize> = Vec::new();
+        for (idx, line) in lines.iter_mut().enumerate() {
+            if !line.transliteration.is_empty() || line.original.is_empty() {
+                continue;
+            }
+            if let Some(offline) = transliterate_offline(&line.original) {
+                if offline != line.original {
+                    line.transliteration = offline;
+                }
+            } else if has_non_latin_script(&line.original) {
+                need_online_romanize.push(idx);
+            }
+        }
+
+        if !need_online_romanize.is_empty() {
+            let subset: Vec<String> = need_online_romanize
+                .iter()
+                .map(|&i| strip_inline_timestamps(&lines[i].original))
+                .collect();
+            if let Some(romans) = romanize_online(&subset) {
+                for (&idx, rom) in need_online_romanize.iter().zip(romans.into_iter()) {
+                    let cleaned = strip_inline_timestamps(&rom);
+                    if !cleaned.is_empty() && cleaned != lines[idx].original {
+                        lines[idx].transliteration = cleaned;
+                    }
+                }
+            }
         }
     }
 
-    // Batch translate non-empty lines to Vietnamese if online.
-    let originals: Vec<String> = lines.iter().map(|l| l.original.clone()).collect();
-    if let Some(translated) = translate_lines_to_vi(&originals) {
-        for (line, vi) in lines.iter_mut().zip(translated.into_iter()) {
-            if line.translation.is_empty() {
-                line.translation = vi;
+    if !do_translation {
+        return;
+    }
+    let target = normalize_target_lang(target_lang);
+    let detected = detect_language(lines);
+    if detected == target {
+        for l in lines.iter_mut() {
+            l.translation.clear();
+        }
+        return;
+    }
+
+    let non_empty_indices: Vec<usize> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| !l.original.is_empty() && l.translation.is_empty())
+        .map(|(i, _)| i)
+        .collect();
+    if non_empty_indices.is_empty() {
+        return;
+    }
+    let originals: Vec<String> = non_empty_indices
+        .iter()
+        .map(|&i| strip_inline_timestamps(&lines[i].original))
+        .collect();
+    if let Some(translated) = translate_lines(&originals, &detected, &target) {
+        for (&idx, tr) in non_empty_indices.iter().zip(translated.into_iter()) {
+            let cleaned = strip_inline_timestamps(&tr);
+            if !cleaned.is_empty() && cleaned != lines[idx].original {
+                lines[idx].translation = cleaned;
             }
         }
     }
 }
 
-/// Offline transliteration: `wana_kana` for Japanese (Hiragana/Katakana -> Romaji)
-/// and `pinyin` for Chinese Hanzi.
-fn transliterate_offline(text: &str) -> String {
-    let has_kana = text
-        .chars()
-        .any(|c| ('\u{3040}'..='\u{30FF}').contains(&c));
-    if has_kana {
-        return text.to_romaji();
+fn has_non_latin_script(text: &str) -> bool {
+    text.chars().any(|c| {
+        c.is_alphabetic() && !matches!(c, '\u{0000}'..='\u{024F}' | '\u{1E00}'..='\u{1EFF}')
+    })
+}
+
+/// Offline transliteration:
+/// - Korean Hangul (`0xAC00..=0xD7A3`) -> Revised Romanization
+/// - Japanese Kana only -> `wana_kana` Romaji
+/// - Chinese Hanzi only -> `pinyin` with tone marks
+/// Returns `None` for Kanji/Thai/Cyrillic/Arabic/Greek (handled online via `dt=rm`).
+fn transliterate_offline(text: &str) -> Option<String> {
+    if has_hangul(text) && !has_cjk(text) {
+        let rom = hangul_to_roman(text);
+        return if rom != text { Some(rom) } else { None };
     }
 
-    let has_cjk = text
-        .chars()
-        .any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c));
-    if has_cjk {
+    if has_kana(text) && !has_cjk(text) {
+        let rom = text.to_romaji();
+        return if rom != text && !rom.trim().is_empty() {
+            Some(rom)
+        } else {
+            None
+        };
+    }
+
+    if has_cjk(text) && !has_kana(text) && !has_hangul(text) {
         let mut parts = Vec::new();
         for ch in text.chars() {
             if let Some(py) = ch.to_pinyin() {
@@ -311,49 +679,166 @@ fn transliterate_offline(text: &str) -> String {
                 parts.push(ch.to_string());
             }
         }
-        return parts.join(" ");
+        let joined = parts.join(" ");
+        return if !joined.is_empty() && joined != text {
+            Some(joined)
+        } else {
+            None
+        };
     }
 
-    String::new()
+    None
 }
 
-fn translate_lines_to_vi(lines: &[String]) -> Option<Vec<String>> {
+/// Lightweight offline Korean Hangul (`0xAC00..=0xD7A3`) Revised Romanization.
+fn hangul_to_roman(text: &str) -> String {
+    const INITIALS: [&str; 19] = [
+        "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t",
+        "p", "h",
+    ];
+    const MEDIALS: [&str; 21] = [
+        "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo",
+        "we", "wi", "yu", "eu", "ui", "i",
+    ];
+    const FINALS: [&str; 28] = [
+        "", "k", "k", "k", "n", "n", "n", "t", "l", "l", "l", "l", "l", "l", "l", "l", "m", "p",
+        "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t",
+    ];
+
+    let mut out = String::with_capacity(text.len() * 2);
+    for ch in text.chars() {
+        let code = ch as u32;
+        if (0xAC00..=0xD7A3).contains(&code) {
+            let idx = code - 0xAC00;
+            let initial = (idx / (21 * 28)) as usize;
+            let medial = ((idx % (21 * 28)) / 28) as usize;
+            let final_c = (idx % 28) as usize;
+            out.push_str(INITIALS[initial]);
+            out.push_str(MEDIALS[medial]);
+            out.push_str(FINALS[final_c]);
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn romanize_online(lines: &[String]) -> Option<Vec<String>> {
     if lines.is_empty() {
         return Some(Vec::new());
     }
     let joined = lines.join("\n");
-    if joined.trim().is_empty() {
-        return None;
-    }
-
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(8))
         .build();
     let resp = agent
         .get("https://translate.googleapis.com/translate_a/single")
         .query("client", "gtx")
         .query("sl", "auto")
-        .query("tl", "vi")
-        .query("dt", "t")
+        .query("tl", "en")
+        .query("dt", "rm")
         .query("q", &joined)
         .call()
         .ok()?;
 
     let val: serde_json::Value = resp.into_json().ok()?;
     let segments = val.get(0)?.as_array()?;
-    let mut full_vi = String::new();
+    let mut full_rom = String::new();
     for seg in segments {
-        if let Some(part) = seg.get(0).and_then(|v| v.as_str()) {
-            full_vi.push_str(part);
+        if let Some(rom) = seg.get(3).and_then(|v| v.as_str()) {
+            full_rom.push_str(rom);
+            full_rom.push('\n');
         }
     }
-
-    let split: Vec<String> = full_vi.lines().map(|s| s.trim().to_string()).collect();
+    let split: Vec<String> = full_rom.lines().map(|s| s.trim().to_string()).collect();
     if split.len() == lines.len() {
         Some(split)
     } else {
-        None
+        // Fallback: translate each line individually so indices always align.
+        let mut out = Vec::with_capacity(lines.len());
+        for line in lines {
+            let resp = agent
+                .get("https://translate.googleapis.com/translate_a/single")
+                .query("client", "gtx")
+                .query("sl", "auto")
+                .query("tl", "en")
+                .query("dt", "rm")
+                .query("q", line)
+                .call()
+                .ok()?;
+            let v: serde_json::Value = resp.into_json().ok()?;
+            let mut rom = String::new();
+            for seg in v.get(0)?.as_array()? {
+                if let Some(part) = seg.get(3).and_then(|x| x.as_str()) {
+                    rom.push_str(part);
+                }
+            }
+            out.push(rom.trim().to_string());
+        }
+        Some(out)
     }
+}
+
+fn translate_lines(lines: &[String], source_lang: &str, target_lang: &str) -> Option<Vec<String>> {
+    if lines.is_empty() {
+        return Some(Vec::new());
+    }
+    let clean: Vec<String> = lines
+        .iter()
+        .map(|l| strip_inline_timestamps(l))
+        .collect();
+    if clean.iter().all(|l| l.trim().is_empty()) {
+        return None;
+    }
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(12))
+        .build();
+
+    let request_batch = |input: &str| -> Option<String> {
+        let resp = agent
+            .get("https://translate.googleapis.com/translate_a/single")
+            .query("client", "gtx")
+            .query("sl", source_lang)
+            .query("tl", target_lang)
+            .query("dt", "t")
+            .query("q", input)
+            .call()
+            .ok()?;
+        let val: serde_json::Value = resp.into_json().ok()?;
+        let segments = val.get(0)?.as_array()?;
+        let mut full = String::new();
+        for seg in segments {
+            if let Some(part) = seg.get(0).and_then(|v| v.as_str()) {
+                full.push_str(part);
+            }
+        }
+        Some(full)
+    };
+
+    // Prefer a single newline-joined batch (fast, preserves line mapping).
+    let joined = clean.join("\n");
+    if let Some(full) = request_batch(&joined) {
+        let split: Vec<String> = full
+            .split('\n')
+            .map(|s| s.trim().to_string())
+            .collect();
+        if split.len() == clean.len() {
+            return Some(split);
+        }
+    }
+
+    // Fallback: translate each line individually and align by exact index.
+    let mut out = Vec::with_capacity(clean.len());
+    for line in &clean {
+        if line.trim().is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let translated = request_batch(line)?;
+        out.push(translated.trim().to_string());
+    }
+    Some(out)
 }
 
 #[derive(Deserialize)]
@@ -372,7 +857,7 @@ fn fetch_from_lrclib(
     duration_ms: u64,
 ) -> Option<String> {
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(8))
         .build();
 
     let dur_sec = (duration_ms / 1000).to_string();
@@ -417,7 +902,7 @@ fn fetch_from_lrclib(
 
 fn fetch_from_netease(title: &str, artist: &str, duration_ms: u64) -> Option<String> {
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(8))
         .build();
     let query = format!("{title} {artist}");
     let resp = agent
@@ -457,7 +942,7 @@ fn fetch_from_netease(title: &str, artist: &str, duration_ms: u64) -> Option<Str
 
 fn fetch_from_qq(title: &str, artist: &str, duration_ms: u64) -> Option<String> {
     let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(8))
         .build();
     let query = format!("{title} {artist}");
     let resp = agent
@@ -499,4 +984,36 @@ fn fetch_from_qq(title: &str, artist: &str, duration_ms: u64) -> Option<String> 
         .as_str()
         .map(|s| s.to_string())
         .filter(|s| !s.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_karaoke_and_line_timestamps() {
+        let s = "Hello <00:12.34>world <00:14.500>again";
+        assert_eq!(strip_inline_timestamps(s), "Hello world again");
+        let s2 = "[00:10.50]Line one <00:11.20>two [00:01.000]three";
+        assert_eq!(strip_inline_timestamps(s2), "Line one two three");
+    }
+
+    #[test]
+    fn detects_script_and_skips_same_language_translation() {
+        let vi = vec![LyricLine {
+            timestamp_ms: 0,
+            original: "Anh yêu em nhiều lắm".to_string(),
+            transliteration: String::new(),
+            translation: String::new(),
+        }];
+        assert_eq!(detect_language(&vi), "vi");
+        let zh = vec![LyricLine {
+            timestamp_ms: 0,
+            original: "我爱你".to_string(),
+            transliteration: String::new(),
+            translation: String::new(),
+        }];
+        assert_eq!(detect_language(&zh), "zh");
+        assert_eq!(transliterate_offline("我爱你").as_deref(), Some("wǒ ài nǐ"));
+    }
 }

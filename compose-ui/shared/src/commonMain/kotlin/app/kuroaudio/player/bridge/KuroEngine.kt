@@ -14,6 +14,13 @@ enum class PlayState {
     PAUSED,
 }
 
+enum class BitPerfectLevel {
+    MAX,
+    NORMAL,
+    LOW,
+    NONE,
+}
+
 data class TrackModel(
     val id: Long,
     val path: String,
@@ -28,12 +35,20 @@ data class TrackModel(
     val format: String,
     val qualityTier: QualityTier,
     val hasCover: Boolean,
+    val dateAddedMs: Long = 0L,
 )
 
 data class FolderModel(
     val id: Long,
     val path: String,
     val trackCount: Long,
+)
+
+data class PlaylistModel(
+    val id: Long,
+    val name: String,
+    val trackCount: Long,
+    val createdAtMs: Long,
 )
 
 data class PlaybackSnapshot(
@@ -43,7 +58,9 @@ data class PlaybackSnapshot(
     val durationMs: Long,
     val decoderBackend: String,
     val bitPerfect: Boolean,
+    val bitPerfectLevel: BitPerfectLevel = BitPerfectLevel.NONE,
     val signalPath: String,
+    val ended: Boolean = false,
 )
 
 data class VuSnapshot(
@@ -64,6 +81,33 @@ data class LyricsSnapshot(
     val lines: List<LyricLineModel>,
     val offsetMs: Long,
     val source: String,
+    val detectedLanguage: String = "und",
+    val targetLanguage: String = "vi",
+    val hasTranslation: Boolean = false,
+)
+
+data class OutputDeviceModel(
+    val id: String,
+    val name: String,
+    val isDefault: Boolean,
+    val isUsbDac: Boolean,
+    val isExclusiveCapable: Boolean,
+)
+
+data class OutputSettingsModel(
+    val deviceId: String,
+    val exclusive: Boolean,
+    val bufferPreset: String,
+    val dsdMode: String,
+    val lockVolume100: Boolean,
+)
+
+data class EqStateModel(
+    val enabled: Boolean,
+    val preset: String,
+    val gains: List<Float>,
+    val presets: List<String>,
+    val bandFreqs: List<Float>,
 )
 
 internal expect fun nativeGetEngineStatus(): String
@@ -97,8 +141,49 @@ internal expect fun nativeGetLyrics(
     artist: String,
     album: String,
     durationMs: Long,
+    targetLang: String,
+    autoTranslate: Boolean,
 ): LyricsSnapshot
+internal expect fun nativeTranslateExistingLyrics(
+    trackPath: String,
+    lines: List<LyricLineModel>,
+    offsetMs: Long,
+    targetLang: String,
+): List<LyricLineModel>
 internal expect fun nativeAdjustLyricsOffset(trackPath: String, deltaMs: Long): Long
+internal expect fun nativeClearLyricsCache(trackPath: String)
+
+internal expect fun nativeGetSetting(key: String): String?
+internal expect fun nativeSetSetting(key: String, value: String)
+
+internal expect fun nativeGetQueue(): List<TrackModel>
+internal expect fun nativeSetQueue(trackPaths: List<String>)
+internal expect fun nativeAddToQueue(trackPath: String)
+internal expect fun nativeRemoveFromQueue(trackPath: String)
+
+internal expect fun nativeGetPlaylists(): List<PlaylistModel>
+internal expect fun nativeCreatePlaylist(name: String): PlaylistModel
+internal expect fun nativeDeletePlaylist(playlistId: Long)
+internal expect fun nativeAddToPlaylist(playlistId: Long, trackPath: String)
+internal expect fun nativeGetPlaylistTracks(playlistId: Long): List<TrackModel>
+
+internal expect fun nativeGetOutputDevices(): List<OutputDeviceModel>
+internal expect fun nativeGetOutputSettings(): OutputSettingsModel
+internal expect fun nativeSetOutputDevice(deviceId: String)
+internal expect fun nativeSetOutputSettings(
+    deviceId: String,
+    exclusive: Boolean,
+    bufferPreset: String,
+    dsdMode: String,
+    lockVolume100: Boolean,
+)
+internal expect fun nativePickFolder(): String?
+
+internal expect fun nativeGetEqState(): EqStateModel
+internal expect fun nativeSetEqEnabled(enabled: Boolean)
+internal expect fun nativeSetEqPreset(preset: String)
+internal expect fun nativeSetEqBandGains(gains: List<Float>)
+
 expect fun defaultLibraryDbPath(): String
 expect fun loadVuMeterEnabled(dbPath: String): Boolean
 expect fun saveVuMeterEnabled(dbPath: String, enabled: Boolean)
@@ -139,7 +224,48 @@ object KuroEngine {
         artist: String,
         album: String,
         durationMs: Long,
-    ): LyricsSnapshot = nativeGetLyrics(trackPath, title, artist, album, durationMs)
+        targetLang: String,
+        autoTranslate: Boolean,
+    ): LyricsSnapshot = nativeGetLyrics(trackPath, title, artist, album, durationMs, targetLang, autoTranslate)
+    fun translateExistingLyrics(
+        trackPath: String,
+        lines: List<LyricLineModel>,
+        offsetMs: Long,
+        targetLang: String,
+    ): List<LyricLineModel> = nativeTranslateExistingLyrics(trackPath, lines, offsetMs, targetLang)
     fun adjustLyricsOffset(trackPath: String, deltaMs: Long): Long =
         nativeAdjustLyricsOffset(trackPath, deltaMs)
+    fun clearLyricsCache(trackPath: String) = nativeClearLyricsCache(trackPath)
+
+    fun getSetting(key: String, default: String? = null): String? =
+        nativeGetSetting(key) ?: default
+    fun setSetting(key: String, value: String) = nativeSetSetting(key, value)
+
+    fun getQueue(): List<TrackModel> = nativeGetQueue()
+    fun setQueue(trackPaths: List<String>) = nativeSetQueue(trackPaths)
+    fun addToQueue(trackPath: String) = nativeAddToQueue(trackPath)
+    fun removeFromQueue(trackPath: String) = nativeRemoveFromQueue(trackPath)
+
+    fun getPlaylists(): List<PlaylistModel> = nativeGetPlaylists()
+    fun createPlaylist(name: String): PlaylistModel = nativeCreatePlaylist(name)
+    fun deletePlaylist(playlistId: Long) = nativeDeletePlaylist(playlistId)
+    fun addToPlaylist(playlistId: Long, trackPath: String) = nativeAddToPlaylist(playlistId, trackPath)
+    fun getPlaylistTracks(playlistId: Long): List<TrackModel> = nativeGetPlaylistTracks(playlistId)
+
+    fun getOutputDevices(): List<OutputDeviceModel> = nativeGetOutputDevices()
+    fun getOutputSettings(): OutputSettingsModel = nativeGetOutputSettings()
+    fun setOutputDevice(deviceId: String) = nativeSetOutputDevice(deviceId)
+    fun setOutputSettings(
+        deviceId: String,
+        exclusive: Boolean,
+        bufferPreset: String,
+        dsdMode: String,
+        lockVolume100: Boolean,
+    ) = nativeSetOutputSettings(deviceId, exclusive, bufferPreset, dsdMode, lockVolume100)
+    fun pickFolder(): String? = nativePickFolder()
+
+    fun getEqState(): EqStateModel = nativeGetEqState()
+    fun setEqEnabled(enabled: Boolean) = nativeSetEqEnabled(enabled)
+    fun setEqPreset(preset: String) = nativeSetEqPreset(preset)
+    fun setEqBandGains(gains: List<Float>) = nativeSetEqBandGains(gains)
 }

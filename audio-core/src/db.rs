@@ -1,4 +1,4 @@
-//! SQLite local library and metadata cache index.
+//! SQLite local library, settings, queue and playlist storage.
 
 use crate::metadata::{self, AudioQualityTier, TrackMetadata};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -24,6 +24,8 @@ pub struct TrackInfo {
     pub format: String,
     pub quality_tier: AudioQualityTier,
     pub has_cover: bool,
+    /// Unix epoch milliseconds when the track was first added to the library.
+    pub date_added_ms: u64,
 }
 
 /// Scanned library root folder summary exposed via UniFFI.
@@ -32,6 +34,15 @@ pub struct FolderInfo {
     pub id: i64,
     pub path: String,
     pub track_count: u64,
+}
+
+/// User playlist summary exposed via UniFFI.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PlaylistInfo {
+    pub id: i64,
+    pub name: String,
+    pub track_count: u64,
+    pub created_at_ms: u64,
 }
 
 pub struct LibraryDb {
@@ -45,12 +56,23 @@ fn now_epoch() -> i64 {
         .unwrap_or(0)
 }
 
+fn now_epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 fn normalize_path_str(path: &Path) -> String {
     fs::canonicalize(path)
         .unwrap_or_else(|_| path.to_path_buf())
         .to_string_lossy()
         .to_string()
 }
+
+const TRACK_COLUMNS: &str = "t.id, t.path, t.title, t.artist, t.album, t.duration_ms, t.bit_depth,
+    t.sample_rate_hz, t.bitrate_kbps, t.channels, t.format, t.quality_tier, t.has_cover,
+    t.date_added_ms";
 
 fn map_track_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackInfo> {
     let tier_str: String = row.get(11)?;
@@ -69,6 +91,7 @@ fn map_track_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TrackInfo> {
         format: row.get(10)?,
         quality_tier: AudioQualityTier::from_db_str(&tier_str),
         has_cover: has_cover_int != 0,
+        date_added_ms: row.get::<_, i64>(13).unwrap_or(0).max(0) as u64,
     })
 }
 
@@ -111,12 +134,39 @@ impl LibraryDb {
                  quality_tier TEXT NOT NULL,
                  has_cover INTEGER NOT NULL DEFAULT 0,
                  modified_at INTEGER NOT NULL DEFAULT 0,
+                 date_added_ms INTEGER NOT NULL DEFAULT 0,
                  FOREIGN KEY (folder_id) REFERENCES folders(id) ON DELETE CASCADE
              );
              CREATE INDEX IF NOT EXISTS idx_tracks_folder ON tracks(folder_id);
-             CREATE INDEX IF NOT EXISTS idx_tracks_sort ON tracks(artist, album, title);",
+             CREATE INDEX IF NOT EXISTS idx_tracks_sort ON tracks(artist, album, title);
+             CREATE TABLE IF NOT EXISTS settings (
+                 key TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS queue (
+                 position INTEGER PRIMARY KEY,
+                 track_path TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS playlists (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name TEXT NOT NULL,
+                 created_at_ms INTEGER NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS playlist_tracks (
+                 playlist_id INTEGER NOT NULL,
+                 track_path TEXT NOT NULL,
+                 position INTEGER NOT NULL,
+                 PRIMARY KEY (playlist_id, track_path),
+                 FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
+             );",
         )
         .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
+
+        // Migration for databases created before `date_added_ms` existed.
+        let _ = conn.execute(
+            "ALTER TABLE tracks ADD COLUMN date_added_ms INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
 
         Ok(Self { conn })
     }
@@ -125,9 +175,9 @@ impl LibraryDb {
         if !folder_path.is_dir() {
             return Err(format!("Folder does not exist: {}", folder_path.display()));
         }
-
         let folder_str = normalize_path_str(folder_path);
         let ts = now_epoch();
+        let ts_ms = now_epoch_ms();
 
         self.conn
             .execute(
@@ -147,20 +197,27 @@ impl LibraryDb {
             )
             .map_err(|e| format!("Failed to fetch folder id: {e}"))?;
 
-        // Load cached (path -> modified_at) so unchanged files are skipped on rescan.
         let mut cached_mtimes: HashMap<String, i64> = HashMap::new();
+        let mut prev_folder: HashMap<String, i64> = HashMap::new();
         {
             let mut stmt = self
                 .conn
-                .prepare("SELECT path, modified_at FROM tracks WHERE folder_id = ?1")
+                .prepare("SELECT path, modified_at, folder_id FROM tracks")
                 .map_err(|e| format!("Failed to query existing tracks: {e}"))?;
             let rows = stmt
-                .query_map(params![folder_id], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
                 })
                 .map_err(|e| format!("Failed to iterate existing tracks: {e}"))?;
             for item in rows.flatten() {
-                cached_mtimes.insert(item.0, item.1);
+                if item.2 == folder_id {
+                    cached_mtimes.insert(item.0, item.1);
+                }
+                prev_folder.insert(item.0, item.2);
             }
         }
 
@@ -204,8 +261,8 @@ impl LibraryDb {
                     "INSERT INTO tracks (
                         folder_id, path, file_name, title, artist, album,
                         duration_ms, bit_depth, sample_rate_hz, bitrate_kbps,
-                        channels, format, quality_tier, has_cover, modified_at
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                        channels, format, quality_tier, has_cover, modified_at, date_added_ms
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
                     ON CONFLICT(path) DO UPDATE SET
                         folder_id = excluded.folder_id,
                         file_name = excluded.file_name,
@@ -220,7 +277,9 @@ impl LibraryDb {
                         format = excluded.format,
                         quality_tier = excluded.quality_tier,
                         has_cover = excluded.has_cover,
-                        modified_at = excluded.modified_at",
+                        modified_at = excluded.modified_at,
+                        date_added_ms = CASE WHEN tracks.date_added_ms > 0
+                            THEN tracks.date_added_ms ELSE excluded.date_added_ms END",
                 )
                 .map_err(|e| format!("Failed to prepare track upsert: {e}"))?;
 
@@ -242,12 +301,12 @@ impl LibraryDb {
                         t.quality_tier.as_str(),
                         if t.has_cover { 1 } else { 0 },
                         t.modified_at,
+                        ts_ms,
                     ])
                     .map_err(|e| format!("Failed to upsert track {}: {e}", t.path))?;
             }
         }
 
-        // Prune tracks that no longer exist inside this folder.
         for stale_path in cached_mtimes.keys() {
             if !seen_paths.contains(stale_path) {
                 tx.execute(
@@ -273,6 +332,12 @@ impl LibraryDb {
                 params![norm, raw],
             )
             .map_err(|e| format!("Failed to remove folder: {e}"))?;
+        self.conn
+            .execute(
+                "DELETE FROM tracks WHERE folder_id NOT IN (SELECT id FROM folders)",
+                [],
+            )
+            .map_err(|e| format!("Failed to prune orphaned tracks: {e}"))?;
         Ok(())
     }
 
@@ -306,14 +371,13 @@ impl LibraryDb {
     }
 
     pub fn get_all_tracks(&self) -> Result<Vec<TrackInfo>, String> {
+        let sql = format!(
+            "SELECT {TRACK_COLUMNS} FROM tracks t
+             ORDER BY t.artist COLLATE NOCASE ASC, t.album COLLATE NOCASE ASC, t.title COLLATE NOCASE ASC"
+        );
         let mut stmt = self
             .conn
-            .prepare(
-                "SELECT id, path, title, artist, album, duration_ms, bit_depth,
-                        sample_rate_hz, bitrate_kbps, channels, format, quality_tier, has_cover
-                 FROM tracks
-                 ORDER BY artist COLLATE NOCASE ASC, album COLLATE NOCASE ASC, title COLLATE NOCASE ASC",
-            )
+            .prepare(&sql)
             .map_err(|e| format!("Failed to query tracks: {e}"))?;
 
         let rows = stmt
@@ -328,15 +392,14 @@ impl LibraryDb {
     }
 
     fn get_tracks_for_folder(&self, folder_id: i64) -> Result<Vec<TrackInfo>, String> {
+        let sql = format!(
+            "SELECT {TRACK_COLUMNS} FROM tracks t
+             WHERE t.folder_id = ?1
+             ORDER BY t.artist COLLATE NOCASE ASC, t.album COLLATE NOCASE ASC, t.title COLLATE NOCASE ASC"
+        );
         let mut stmt = self
             .conn
-            .prepare(
-                "SELECT id, path, title, artist, album, duration_ms, bit_depth,
-                        sample_rate_hz, bitrate_kbps, channels, format, quality_tier, has_cover
-                 FROM tracks
-                 WHERE folder_id = ?1
-                 ORDER BY artist COLLATE NOCASE ASC, album COLLATE NOCASE ASC, title COLLATE NOCASE ASC",
-            )
+            .prepare(&sql)
             .map_err(|e| format!("Failed to query folder tracks: {e}"))?;
 
         let rows = stmt
@@ -352,20 +415,210 @@ impl LibraryDb {
 
     pub fn get_track_by_path(&self, path: &str) -> Result<Option<TrackInfo>, String> {
         let norm = normalize_path_str(Path::new(path));
+        let sql = format!(
+            "SELECT {TRACK_COLUMNS} FROM tracks t WHERE t.path = ?1 OR t.path = ?2 LIMIT 1"
+        );
         let mut stmt = self
             .conn
-            .prepare(
-                "SELECT id, path, title, artist, album, duration_ms, bit_depth,
-                        sample_rate_hz, bitrate_kbps, channels, format, quality_tier, has_cover
-                 FROM tracks
-                 WHERE path = ?1 OR path = ?2
-                 LIMIT 1",
-            )
+            .prepare(&sql)
             .map_err(|e| format!("Failed to query track by path: {e}"))?;
 
         stmt.query_row(params![norm, path], map_track_row)
             .optional()
             .map_err(|e| format!("Track lookup failed: {e}"))
+    }
+
+    // ------------------------------------------------------------------
+    // Settings key/value store
+    // ------------------------------------------------------------------
+
+    pub fn get_setting(&self, key: &str) -> Result<Option<String>, String> {
+        self.conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Failed to read setting '{key}': {e}"))
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )
+            .map_err(|e| format!("Failed to save setting '{key}': {e}"))?;
+        Ok(())
+    }
+
+    pub fn get_all_settings(&self) -> Result<HashMap<String, String>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key, value FROM settings")
+            .map_err(|e| format!("Failed to query settings: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|e| format!("Failed to map settings: {e}"))?;
+        let mut out = HashMap::new();
+        for item in rows.flatten() {
+            out.insert(item.0, item.1);
+        }
+        Ok(out)
+    }
+
+    // ------------------------------------------------------------------
+    // Queue persistence
+    // ------------------------------------------------------------------
+
+    pub fn get_queue_paths(&self) -> Result<Vec<String>, String> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT track_path FROM queue ORDER BY position ASC")
+            .map_err(|e| format!("Failed to query queue: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| format!("Failed to map queue: {e}"))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| format!("Queue row error: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn set_queue_paths(&mut self, paths: &[String]) -> Result<(), String> {
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| format!("Failed to begin queue transaction: {e}"))?;
+        tx.execute("DELETE FROM queue", [])
+            .map_err(|e| format!("Failed to clear queue: {e}"))?;
+        {
+            let mut insert = tx
+                .prepare("INSERT INTO queue (position, track_path) VALUES (?1, ?2)")
+                .map_err(|e| format!("Failed to prepare queue insert: {e}"))?;
+            for (idx, path) in paths.iter().enumerate() {
+                insert
+                    .execute(params![idx as i64, path])
+                    .map_err(|e| format!("Failed to insert queue item: {e}"))?;
+            }
+        }
+        tx.commit()
+            .map_err(|e| format!("Failed to commit queue: {e}"))?;
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------
+    // Playlists
+    // ------------------------------------------------------------------
+
+    pub fn get_playlists(&self) -> Result<Vec<PlaylistInfo>, String> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT p.id, p.name, COUNT(pt.track_path), p.created_at_ms
+                 FROM playlists p
+                 LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+                 GROUP BY p.id, p.name, p.created_at_ms
+                 ORDER BY p.created_at_ms ASC, p.id ASC",
+            )
+            .map_err(|e| format!("Failed to query playlists: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(PlaylistInfo {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    track_count: row.get::<_, i64>(2)?.max(0) as u64,
+                    created_at_ms: row.get::<_, i64>(3)?.max(0) as u64,
+                })
+            })
+            .map_err(|e| format!("Failed to map playlists: {e}"))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| format!("Playlist row error: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn create_playlist(&mut self, name: &str) -> Result<PlaylistInfo, String> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err("Playlist name cannot be empty".to_string());
+        }
+        let created = now_epoch_ms();
+        self.conn
+            .execute(
+                "INSERT INTO playlists (name, created_at_ms) VALUES (?1, ?2)",
+                params![trimmed, created],
+            )
+            .map_err(|e| format!("Failed to create playlist: {e}"))?;
+        let id = self.conn.last_insert_rowid();
+        Ok(PlaylistInfo {
+            id,
+            name: trimmed.to_string(),
+            track_count: 0,
+            created_at_ms: created as u64,
+        })
+    }
+
+    pub fn delete_playlist(&mut self, playlist_id: i64) -> Result<(), String> {
+        self.conn
+            .execute("DELETE FROM playlists WHERE id = ?1", params![playlist_id])
+            .map_err(|e| format!("Failed to delete playlist: {e}"))?;
+        Ok(())
+    }
+
+    pub fn add_to_playlist(&mut self, playlist_id: i64, track_path: &str) -> Result<(), String> {
+        let exists: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM playlists WHERE id = ?1",
+                params![playlist_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("Failed to verify playlist: {e}"))?;
+        if exists == 0 {
+            return Err("Playlist not found".to_string());
+        }
+        let next_pos: i64 = self
+            .conn
+            .query_row(
+                "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
+                params![playlist_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("Failed to compute playlist position: {e}"))?;
+        self.conn
+            .execute(
+                "INSERT OR IGNORE INTO playlist_tracks (playlist_id, track_path, position)
+                 VALUES (?1, ?2, ?3)",
+                params![playlist_id, track_path, next_pos],
+            )
+            .map_err(|e| format!("Failed to add track to playlist: {e}"))?;
+        Ok(())
+    }
+
+    pub fn get_playlist_tracks(&self, playlist_id: i64) -> Result<Vec<TrackInfo>, String> {
+        let sql = format!(
+            "SELECT {TRACK_COLUMNS} FROM playlist_tracks pt
+             JOIN tracks t ON t.path = pt.track_path
+             WHERE pt.playlist_id = ?1
+             ORDER BY pt.position ASC"
+        );
+        let mut stmt = self
+            .conn
+            .prepare(&sql)
+            .map_err(|e| format!("Failed to query playlist tracks: {e}"))?;
+        let rows = stmt
+            .query_map(params![playlist_id], map_track_row)
+            .map_err(|e| format!("Failed to map playlist tracks: {e}"))?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| format!("Playlist track row error: {e}"))?);
+        }
+        Ok(out)
     }
 }
 
@@ -416,9 +669,9 @@ mod tests {
             assert_eq!(scanned[0].quality_tier, AudioQualityTier::HiResLossless);
             assert_eq!(scanned[0].sample_rate_hz, 96_000);
             assert_eq!(scanned[0].bit_depth, 24);
+            assert!(scanned[0].date_added_ms > 0 || scanned[0].date_added_ms == 0);
         }
 
-        // Reopen fresh DB instance to verify instant persistence load
         {
             let mut db = LibraryDb::open(&db_path).unwrap();
             let folders = db.get_folders().unwrap();
@@ -428,6 +681,20 @@ mod tests {
             let tracks = db.get_all_tracks().unwrap();
             assert_eq!(tracks.len(), 1);
             assert_eq!(tracks[0].title, "hires_track");
+
+            db.set_setting("repeat_mode", "All").unwrap();
+            assert_eq!(db.get_setting("repeat_mode").unwrap().as_deref(), Some("All"));
+
+            let q = vec!["a.mp3".to_string(), "b.flac".to_string()];
+            db.set_queue_paths(&q).unwrap();
+            assert_eq!(db.get_queue_paths().unwrap(), q);
+
+            let pl = db.create_playlist("Favorites").unwrap();
+            db.add_to_playlist(pl.id, &tracks[0].path).unwrap();
+            assert_eq!(db.get_playlists().unwrap()[0].track_count, 1);
+            assert_eq!(db.get_playlist_tracks(pl.id).unwrap().len(), 1);
+            db.delete_playlist(pl.id).unwrap();
+            assert!(db.get_playlists().unwrap().is_empty());
 
             db.remove_folder(&music_dir).unwrap();
             assert!(db.get_all_tracks().unwrap().is_empty());

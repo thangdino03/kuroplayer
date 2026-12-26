@@ -1,7 +1,16 @@
-//! Symphonia + FFmpeg fallback audio decoder (FLAC, ALAC, WAV, DSF, DFF, APE, OPUS, MP3).
+//! Symphonia + native DSF/DFF + FFmpeg fallback audio decoder.
+//!
+//! All PCM formats (U8/S16/S24/U24/S32/U32/F32/F64) are normalized to stereo/multichannel
+//! interleaved `f32` in `[-1.0, 1.0]` without upscaling the source sample rate or bit depth.
+//! Native DSD (.dsf/.dff) decoding is implemented in pure Rust (no ffmpeg.exe required):
+//! - DSF: `DSD ` / `fmt ` / `data` chunks, LSB-first bits, block-interleaved channels
+//! - DFF: big-endian `FRM8` -> `DSD ` -> `FSTR`/`PROP` (`FS  `, `CHNL`, `CMPR`) + `DSD ` data, MSB-first
+//! - DSD-to-PCM: 8-bit LUT + 3-stage CIC/FIR decimator to 88.2/176.4 kHz f32 with +4 dB gain
+//! - DoP v1.1 packing (`0x05`/`0xFA`) for Exclusive / Direct USB output
 
+use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::Duration;
@@ -14,13 +23,16 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::Time;
 
-/// Bit-exact PCM sample buffer preserving original bit depth where possible.
+/// Decoded PCM sample buffer. Decoders always emit normalized `f32` frames, except DoP
+/// which packs 24-bit DSD-over-PCM words into `Dop24`.
 #[derive(Debug, Clone)]
 pub enum PcmBuffer {
     S16(Vec<i16>),
     S24(Vec<i32>),
     S32(Vec<i32>),
     F32(Vec<f32>),
+    /// 24-bit DoP words stored in the low 24 bits of each `i32` (marker byte in bits 16..23).
+    Dop24(Vec<i32>),
 }
 
 impl PcmBuffer {
@@ -30,6 +42,7 @@ impl PcmBuffer {
             Self::S24(v) => v.len(),
             Self::S32(v) => v.len(),
             Self::F32(v) => v.len(),
+            Self::Dop24(v) => v.len(),
         }
     }
 
@@ -52,6 +65,7 @@ pub struct PcmFrame {
 pub enum DecoderBackend {
     Symphonia,
     Ffmpeg,
+    DsdNative,
 }
 
 impl DecoderBackend {
@@ -59,6 +73,7 @@ impl DecoderBackend {
         match self {
             Self::Symphonia => "Symphonia",
             Self::Ffmpeg => "FFmpeg",
+            Self::DsdNative => "DSD Native",
         }
     }
 }
@@ -69,6 +84,15 @@ pub struct DecoderSpec {
     pub channels: u16,
     pub bit_depth: u32,
     pub backend: DecoderBackend,
+}
+
+/// How DSD streams are presented to output sinks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DsdMode {
+    /// Decode 1-bit DSD to 88.2/176.4 kHz PCM (works on every sink / Shared mode).
+    Pcm,
+    /// Native DoP v1.1 packing for bit-perfect Exclusive / Direct USB output (stereo only).
+    Dop,
 }
 
 pub struct SymphoniaDecoder {
@@ -174,8 +198,9 @@ impl SymphoniaDecoder {
         Ok(())
     }
 
+    /// Reads the next decodable packet block. Damaged packets are skipped (recoverable corruption)
+    /// and only a genuine end-of-stream terminates iteration.
     pub fn next_frame(&mut self) -> Result<Option<PcmFrame>, String> {
-        let mut consecutive_decode_errors = 0u32;
         loop {
             let packet = match self.format.next_packet() {
                 Ok(packet) => packet,
@@ -197,7 +222,8 @@ impl SymphoniaDecoder {
 
             match self.decoder.decode(&packet) {
                 Ok(decoded) => {
-                    let frame = convert_audio_buffer(&decoded, self.sample_rate_hz, self.decoded_frames);
+                    let frame =
+                        convert_audio_buffer(&decoded, self.sample_rate_hz, self.decoded_frames);
                     self.decoded_frames = self.decoded_frames.saturating_add(frame.frames as u64);
                     if frame.frames == 0 {
                         continue;
@@ -205,11 +231,7 @@ impl SymphoniaDecoder {
                     return Ok(Some(frame));
                 }
                 Err(SymphoniaError::DecodeError(_)) => {
-                    // Skip damaged frames gracefully instead of crashing playback.
-                    consecutive_decode_errors += 1;
-                    if consecutive_decode_errors >= 16 {
-                        return Err("Too many consecutive corrupted Symphonia frames".to_string());
-                    }
+                    // Recoverable corrupted packet: skip it and keep decoding.
                     continue;
                 }
                 Err(SymphoniaError::IoError(ref err))
@@ -243,107 +265,844 @@ fn convert_audio_buffer(
         0
     };
 
-    let buffer = match audio_buf {
-        AudioBufferRef::S16(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
+    let mut out = Vec::with_capacity(frames * ch_count);
+    match audio_buf {
+        AudioBufferRef::U8(buf) => {
+            const SCALE: f32 = 1.0 / 128.0;
             for f in 0..frames {
                 for ch in 0..ch_count {
-                    out.push(buf.chan(ch)[f]);
+                    out.push((((buf.chan(ch)[f] as f32) - 128.0) * SCALE).clamp(-1.0, 1.0));
                 }
             }
-            PcmBuffer::S16(out)
         }
         AudioBufferRef::U16(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
+            const SCALE: f32 = 1.0 / 32_768.0;
             for f in 0..frames {
                 for ch in 0..ch_count {
-                    out.push((buf.chan(ch)[f] as i32 - 32_768) as i16);
+                    out.push((((buf.chan(ch)[f] as f32) - 32_768.0) * SCALE).clamp(-1.0, 1.0));
                 }
             }
-            PcmBuffer::S16(out)
         }
         AudioBufferRef::S8(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
+            const SCALE: f32 = 1.0 / 128.0;
             for f in 0..frames {
                 for ch in 0..ch_count {
-                    out.push((buf.chan(ch)[f] as i16) << 8);
+                    out.push(((buf.chan(ch)[f] as f32) * SCALE).clamp(-1.0, 1.0));
                 }
             }
-            PcmBuffer::S16(out)
         }
-        AudioBufferRef::U8(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
+        AudioBufferRef::S16(buf) => {
+            const SCALE: f32 = 1.0 / 32_768.0;
             for f in 0..frames {
                 for ch in 0..ch_count {
-                    out.push(((buf.chan(ch)[f] as i16) - 128) << 8);
+                    out.push(((buf.chan(ch)[f] as f32) * SCALE).clamp(-1.0, 1.0));
                 }
             }
-            PcmBuffer::S16(out)
-        }
-        AudioBufferRef::S24(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
-            for f in 0..frames {
-                for ch in 0..ch_count {
-                    out.push(buf.chan(ch)[f].inner());
-                }
-            }
-            PcmBuffer::S24(out)
         }
         AudioBufferRef::U24(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
+            const SCALE: f32 = 1.0 / 8_388_608.0;
             for f in 0..frames {
                 for ch in 0..ch_count {
-                    let s = buf.chan(ch)[f].inner() as i32 - (1 << 23);
-                    out.push(s);
+                    let s = buf.chan(ch)[f].inner() as f32 - 8_388_608.0;
+                    out.push((s * SCALE).clamp(-1.0, 1.0));
                 }
             }
-            PcmBuffer::S24(out)
         }
-        AudioBufferRef::S32(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
+        AudioBufferRef::S24(buf) => {
+            const SCALE: f32 = 1.0 / 8_388_608.0;
             for f in 0..frames {
                 for ch in 0..ch_count {
-                    out.push(buf.chan(ch)[f]);
+                    out.push(((buf.chan(ch)[f].inner() as f32) * SCALE).clamp(-1.0, 1.0));
                 }
             }
-            PcmBuffer::S32(out)
         }
         AudioBufferRef::U32(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
+            const SCALE: f32 = 1.0 / 2_147_483_648.0;
             for f in 0..frames {
                 for ch in 0..ch_count {
-                    out.push((buf.chan(ch)[f] as i64 - (1i64 << 31)) as i32);
+                    let s = buf.chan(ch)[f] as f64 - 2_147_483_648.0;
+                    out.push(((s as f32) * SCALE).clamp(-1.0, 1.0));
                 }
             }
-            PcmBuffer::S32(out)
+        }
+        AudioBufferRef::S32(buf) => {
+            const SCALE: f32 = 1.0 / 2_147_483_648.0;
+            for f in 0..frames {
+                for ch in 0..ch_count {
+                    out.push(((buf.chan(ch)[f] as f32) * SCALE).clamp(-1.0, 1.0));
+                }
+            }
         }
         AudioBufferRef::F32(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
             for f in 0..frames {
                 for ch in 0..ch_count {
-                    out.push(buf.chan(ch)[f]);
+                    out.push(buf.chan(ch)[f].clamp(-1.0, 1.0));
                 }
             }
-            PcmBuffer::F32(out)
         }
         AudioBufferRef::F64(buf) => {
-            let mut out = Vec::with_capacity(frames * ch_count);
             for f in 0..frames {
                 for ch in 0..ch_count {
-                    out.push(buf.chan(ch)[f] as f32);
+                    out.push(((buf.chan(ch)[f] as f32)).clamp(-1.0, 1.0));
                 }
             }
-            PcmBuffer::F32(out)
         }
-    };
+    }
 
     PcmFrame {
-        buffer,
+        buffer: PcmBuffer::F32(out),
         sample_rate_hz,
         channels,
         frames,
         timestamp_ms,
     }
+}
+
+// ---------------------------------------------------------------------------
+// Native DSD (DSF / DFF) decoder
+// ---------------------------------------------------------------------------
+
+/// 8-bit DSD LUT: converts one 8-bit DSD byte into the average of its 8 ±1 bits.
+fn dsd_lut8() -> [f32; 256] {
+    let mut lut = [0.0f32; 256];
+    for (i, slot) in lut.iter_mut().enumerate() {
+        let ones = (i as u8).count_ones() as f32;
+        *slot = (ones * 2.0 - 8.0) / 8.0;
+    }
+    lut
+}
+
+#[inline]
+fn reverse_bits_u8(b: u8) -> u8 {
+    b.reverse_bits()
+}
+
+#[derive(Clone)]
+struct MovingAvgStage {
+    k: usize,
+    window: VecDeque<f32>,
+    sum: f32,
+}
+
+impl MovingAvgStage {
+    fn new(k: usize) -> Self {
+        Self {
+            k: k.max(1),
+            window: VecDeque::with_capacity(k.max(1)),
+            sum: 0.0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, x: f32) -> f32 {
+        self.window.push_back(x);
+        self.sum += x;
+        if self.window.len() > self.k {
+            if let Some(old) = self.window.pop_front() {
+                self.sum -= old;
+            }
+        }
+        self.sum / self.k as f32
+    }
+
+    fn reset(&mut self) {
+        self.window.clear();
+        self.sum = 0.0;
+    }
+}
+
+/// 3-stage CIC / cascaded boxcar FIR decimator.
+struct CicDecimator {
+    stages: [MovingAvgStage; 3],
+    k: usize,
+    counter: usize,
+}
+
+impl CicDecimator {
+    fn new(k: usize) -> Self {
+        let k = k.max(1);
+        Self {
+            stages: [
+                MovingAvgStage::new(k),
+                MovingAvgStage::new(k),
+                MovingAvgStage::new(k),
+            ],
+            k,
+            counter: 0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, x: f32) -> Option<f32> {
+        let mut v = x;
+        for s in self.stages.iter_mut() {
+            v = s.push(v);
+        }
+        self.counter += 1;
+        if self.counter >= self.k {
+            self.counter = 0;
+            Some(v)
+        } else {
+            None
+        }
+    }
+
+    fn reset(&mut self) {
+        for s in self.stages.iter_mut() {
+            s.reset();
+        }
+        self.counter = 0;
+    }
+}
+
+#[derive(Debug, Clone)]
+enum DsdContainer {
+    Dsf {
+        data_offset: u64,
+        block_size_per_channel: u64,
+        bytes_per_channel: u64,
+    },
+    Dff {
+        data_offset: u64,
+        bytes_per_channel: u64,
+        msb_first: bool,
+    },
+}
+
+pub struct DsdDecoder {
+    file: File,
+    container: DsdContainer,
+    dsd_rate_hz: u32,
+    channels: u16,
+    total_bits_per_channel: u64,
+    bit_pos: u64,
+    mode: DsdMode,
+    output_rate_hz: u32,
+    cic_k: usize,
+    cic: Vec<CicDecimator>,
+    lut: [f32; 256],
+    frame_index_out: u64,
+    channels_buf: Vec<Vec<u8>>,
+}
+
+impl DsdDecoder {
+    pub fn open(path: &Path, mode: DsdMode, start_ms: u64) -> Result<Self, String> {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let mut file = File::open(path).map_err(|e| format!("Failed to open DSD file: {e}"))?;
+
+        let parsed = match ext.as_str() {
+            "dsf" => parse_dsf_header(&mut file, path)?,
+            "dff" => parse_dff_header(&mut file, path)?,
+            _ => {
+                // Sniff container magic when extension is unusual.
+                let mut magic = [0u8; 4];
+                file.seek(SeekFrom::Start(0))
+                    .map_err(|e| format!("DSD seek failed: {e}"))?;
+                file.read_exact(&mut magic)
+                    .map_err(|e| format!("DSD header read failed: {e}"))?;
+                if &magic == b"DSD " {
+                    parse_dsf_header(&mut file, path)?
+                } else if &magic == b"FRM8" {
+                    parse_dff_header(&mut file, path)?
+                } else {
+                    return Err(format!(
+                        "Unsupported DSD container for {}",
+                        path.display()
+                    ));
+                }
+            }
+        };
+
+        let ParsedDsd {
+            container,
+            dsd_rate_hz,
+            channels,
+            total_bits_per_channel,
+        } = parsed;
+
+        if dsd_rate_hz < 64_000 || channels == 0 {
+            return Err(format!(
+                "Invalid DSD stream: {} Hz, {} channels",
+                dsd_rate_hz, channels
+            ));
+        }
+
+        let (output_rate_hz, cic_k) = match mode {
+            DsdMode::Pcm => {
+                // DSD64 -> 88.2 kHz, DSD128+ -> 176.4 kHz (all with integer decimation).
+                let target = if dsd_rate_hz >= 5_644_800 {
+                    176_400u32
+                } else {
+                    88_200u32
+                };
+                let mut chosen = None;
+                for cand in [target, 88_200u32] {
+                    let lut_rate = dsd_rate_hz / 8;
+                    if dsd_rate_hz % 8 == 0 && lut_rate % cand == 0 {
+                        let k = lut_rate / cand;
+                        if k >= 1 {
+                            chosen = Some((cand, k as usize));
+                            break;
+                        }
+                    }
+                }
+                chosen.ok_or_else(|| {
+                    format!("Unsupported DSD rate for PCM conversion: {dsd_rate_hz} Hz")
+                })?
+            }
+            DsdMode::Dop => {
+                if channels != 2 {
+                    return Err("DoP output requires stereo DSD content".to_string());
+                }
+                if dsd_rate_hz % 16 != 0 {
+                    return Err(format!(
+                        "Unsupported DSD rate for DoP output: {dsd_rate_hz} Hz"
+                    ));
+                }
+                (dsd_rate_hz / 16, 1usize)
+            }
+        };
+
+        let total_bits_per_channel = match container {
+            DsdContainer::Dsf { bytes_per_channel, .. }
+            | DsdContainer::Dff { bytes_per_channel, .. } => {
+                total_bits_per_channel.min(bytes_per_channel.saturating_mul(8))
+            }
+        };
+        if total_bits_per_channel == 0 {
+            return Err("DSD stream contains no audio data".to_string());
+        }
+
+        let ch = channels as usize;
+        let mut decoder = Self {
+            file,
+            container,
+            dsd_rate_hz,
+            channels,
+            total_bits_per_channel,
+            bit_pos: 0,
+            mode,
+            output_rate_hz,
+            cic_k,
+            cic: (0..ch).map(|_| CicDecimator::new(cic_k)).collect(),
+            lut: dsd_lut8(),
+            frame_index_out: 0,
+            channels_buf: (0..ch).map(|_| Vec::new()).collect(),
+        };
+        if start_ms > 0 {
+            decoder.seek(start_ms)?;
+        }
+        Ok(decoder)
+    }
+
+    pub fn spec(&self) -> DecoderSpec {
+        DecoderSpec {
+            sample_rate_hz: self.output_rate_hz,
+            channels: self.channels,
+            bit_depth: 24,
+            backend: DecoderBackend::DsdNative,
+        }
+    }
+
+    pub fn source_dsd_rate_hz(&self) -> u32 {
+        self.dsd_rate_hz
+    }
+
+    fn group_bits(&self) -> u64 {
+        match self.mode {
+            DsdMode::Dop => 16,
+            DsdMode::Pcm => (self.cic_k * 8) as u64,
+        }
+    }
+
+    fn reset_filters(&mut self) {
+        for c in self.cic.iter_mut() {
+            c.reset();
+        }
+    }
+
+    pub fn seek(&mut self, position_ms: u64) -> Result<(), String> {
+        let raw_bits = (position_ms as u128 * self.dsd_rate_hz as u128 / 1000) as u64;
+        let align = match self.mode {
+            DsdMode::Pcm => (self.cic_k * 8) as u64,
+            DsdMode::Dop => 16,
+        };
+        let aligned = (raw_bits / align) * align;
+        let aligned = aligned.min(self.total_bits_per_channel);
+        self.bit_pos = aligned;
+        self.reset_filters();
+        self.frame_index_out = match self.mode {
+            DsdMode::Pcm => aligned / self.group_bits(),
+            DsdMode::Dop => aligned / 16,
+        };
+        Ok(())
+    }
+
+    fn read_bytes_per_channel(&mut self, start_byte: u64, count: usize) -> Result<(), String> {
+        let ch_count = self.channels as usize;
+        for buf in self.channels_buf.iter_mut() {
+            buf.clear();
+            buf.resize(count, 0);
+        }
+        if count == 0 {
+            return Ok(());
+        }
+
+        match self.container {
+            DsdContainer::Dsf {
+                data_offset,
+                block_size_per_channel,
+                ..
+            } => {
+                let block_size = block_size_per_channel.max(1);
+                let channels_u64 = self.channels as u64;
+                let mut byte_pos = start_byte;
+                let mut copied = 0usize;
+                let mut remaining = count;
+                while remaining > 0 {
+                    let block = byte_pos / block_size;
+                    let within = byte_pos % block_size;
+                    let take = remaining.min((block_size - within) as usize);
+                    for (ch, buf) in self.channels_buf.iter_mut().enumerate() {
+                        let off = data_offset
+                            + (block * channels_u64 + ch as u64) * block_size
+                            + within;
+                        self.file
+                            .seek(SeekFrom::Start(off))
+                            .map_err(|e| format!("DSF seek failed: {e}"))?;
+                        self.file
+                            .read_exact(&mut buf[copied..copied + take])
+                            .map_err(|e| format!("DSF read failed: {e}"))?;
+                    }
+                    copied += take;
+                    byte_pos += take as u64;
+                    remaining -= take;
+                }
+            }
+            DsdContainer::Dff { data_offset, .. } => {
+                let mut raw = vec![0u8; count * ch_count];
+                let off = data_offset + start_byte * ch_count as u64;
+                self.file
+                    .seek(SeekFrom::Start(off))
+                    .map_err(|e| format!("DFF seek failed: {e}"))?;
+                self.file
+                    .read_exact(&mut raw)
+                    .map_err(|e| format!("DFF read failed: {e}"))?;
+                for (i, &b) in raw.iter().enumerate() {
+                    self.channels_buf[i % ch_count][i / ch_count] = b;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn next_dop_frame(&mut self) -> Result<Option<PcmFrame>, String> {
+        let remaining_frames = self
+            .total_bits_per_channel
+            .saturating_sub(self.bit_pos)
+            / 16;
+        if remaining_frames == 0 {
+            return Ok(None);
+        }
+        let frames = remaining_frames.min(1024) as usize;
+        let bytes_per_ch = frames * 2;
+        let start_byte = self.bit_pos / 8;
+        self.read_bytes_per_channel(start_byte, bytes_per_ch)?;
+
+        let ch = self.channels as usize;
+        let mut words = Vec::with_capacity(frames * ch);
+        let msb_first = matches!(
+            self.container,
+            DsdContainer::Dff { msb_first: true, .. }
+        );
+        for f in 0..frames {
+            let marker: i32 = if (self.frame_index_out + f as u64) % 2 == 0 {
+                0x05
+            } else {
+                0xFA
+            };
+            for c in 0..ch {
+                let b0 = self.channels_buf[c][f * 2];
+                let b1 = self.channels_buf[c][f * 2 + 1];
+                // Payload bit 0 is the earliest DSD sample in the stream.
+                let payload: u16 = if msb_first {
+                    (reverse_bits_u8(b1) as u16) << 8 | (reverse_bits_u8(b0) as u16)
+                } else {
+                    u16::from_le_bytes([b0, b1])
+                };
+                let word = (marker << 16) | payload as i32;
+                words.push(word);
+            }
+        }
+
+        let ts = self.frame_index_out.saturating_mul(1000) / self.output_rate_hz.max(1) as u64;
+        self.frame_index_out += frames as u64;
+        self.bit_pos += (frames as u64) * 16;
+
+        Ok(Some(PcmFrame {
+            buffer: PcmBuffer::Dop24(words),
+            sample_rate_hz: self.output_rate_hz,
+            channels: self.channels,
+            frames,
+            timestamp_ms: ts,
+        }))
+    }
+
+    fn next_pcm_frame(&mut self) -> Result<Option<PcmFrame>, String> {
+        let group_bits = self.group_bits();
+        let total_groups = self.total_bits_per_channel / group_bits;
+        let group_index = self.bit_pos / group_bits;
+        if group_index >= total_groups {
+            return Ok(None);
+        }
+        let groups = (total_groups - group_index).min(1024) as usize;
+        let bytes_per_ch = groups * self.cic_k;
+        let start_byte = self.bit_pos / 8;
+        self.read_bytes_per_channel(start_byte, bytes_per_ch)?;
+
+        let ch = self.channels as usize;
+        let mut out = vec![0.0f32; groups * ch];
+        // Gain +4.08 dB compensates for DSD-to-PCM decimation loss.
+        const GAIN: f32 = 1.6;
+        for c in 0..ch {
+            let bytes = &self.channels_buf[c];
+            let mut out_frame = 0usize;
+            let mut produced: Vec<f32> = Vec::with_capacity(groups);
+            for &b in bytes.iter() {
+                if let Some(v) = self.cic[c].push(self.lut[b as usize]) {
+                    produced.push((v * GAIN).clamp(-1.0, 1.0));
+                }
+            }
+            for v in produced.iter().take(groups) {
+                if out_frame < groups {
+                    out[out_frame * ch + c] = *v;
+                    out_frame += 1;
+                }
+            }
+        }
+
+        let ts = self.frame_index_out.saturating_mul(1000) / self.output_rate_hz.max(1) as u64;
+        self.frame_index_out += groups as u64;
+        self.bit_pos += (groups as u64) * group_bits;
+
+        Ok(Some(PcmFrame {
+            buffer: PcmBuffer::F32(out),
+            sample_rate_hz: self.output_rate_hz,
+            channels: self.channels,
+            frames: groups,
+            timestamp_ms: ts,
+        }))
+    }
+
+    pub fn next_frame(&mut self) -> Result<Option<PcmFrame>, String> {
+        match self.mode {
+            DsdMode::Dop => self.next_dop_frame(),
+            DsdMode::Pcm => self.next_pcm_frame(),
+        }
+    }
+}
+
+struct ParsedDsd {
+    container: DsdContainer,
+    dsd_rate_hz: u32,
+    channels: u16,
+    total_bits_per_channel: u64,
+}
+
+fn parse_dsf_header(file: &mut File, path: &Path) -> Result<ParsedDsd, String> {
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("DSF seek failed: {e}"))?;
+    let mut dsd_chunk = [0u8; 28];
+    file.read_exact(&mut dsd_chunk)
+        .map_err(|_| format!("Invalid DSF file (truncated DSD chunk): {}", path.display()))?;
+    if &dsd_chunk[0..4] != b"DSD " {
+        return Err(format!("Invalid DSF signature for {}", path.display()));
+    }
+    let _dsd_chunk_size = u64::from_le_bytes(dsd_chunk[4..12].try_into().unwrap());
+    let _total_file_size = u64::from_le_bytes(dsd_chunk[12..20].try_into().unwrap());
+    let _metadata_ptr = u64::from_le_bytes(dsd_chunk[20..28].try_into().unwrap());
+
+    let mut dsd_rate_hz = 0u32;
+    let mut channels = 0u16;
+    let mut total_bits = 0u64;
+    let mut block_size = 0u32;
+    let mut data_offset = 0u64;
+    let mut data_size = 0u64;
+    let mut found_fmt = false;
+    let mut found_data = false;
+
+    const MAX_CHUNKS: usize = 64;
+    for _ in 0..MAX_CHUNKS {
+        let mut hdr = [0u8; 12];
+        if file.read_exact(&mut hdr).is_err() {
+            break;
+        }
+        let id = &hdr[0..4];
+        let size = u64::from_le_bytes(hdr[4..12].try_into().unwrap());
+        if size < 12 {
+            return Err("Invalid DSF chunk size".to_string());
+        }
+        match id {
+            b"fmt " => {
+                let body_len = (size - 12).min(1024) as usize;
+                let mut body = vec![0u8; body_len];
+                file.read_exact(&mut body)
+                    .map_err(|e| format!("DSF fmt chunk read failed: {e}"))?;
+                if body.len() < 40 {
+                    return Err("Truncated DSF fmt chunk".to_string());
+                }
+                let format_id = u32::from_le_bytes(body[4..8].try_into().unwrap());
+                if format_id != 0 {
+                    return Err(format!("Unsupported DSF format id: {format_id}"));
+                }
+                let channel_num = u32::from_le_bytes(body[12..16].try_into().unwrap());
+                let sampling_freq = u32::from_le_bytes(body[16..20].try_into().unwrap());
+                let bits_per_sample = u32::from_le_bytes(body[20..24].try_into().unwrap());
+                let sample_count = u64::from_le_bytes(body[24..32].try_into().unwrap());
+                let block_size_per_ch = u32::from_le_bytes(body[32..36].try_into().unwrap());
+                if channel_num == 0 || channel_num > 16 {
+                    return Err(format!("Invalid DSF channel count: {channel_num}"));
+                }
+                if sampling_freq == 0 || block_size_per_ch == 0 {
+                    return Err("Invalid DSF sampling frequency or block size".to_string());
+                }
+                channels = channel_num as u16;
+                dsd_rate_hz = sampling_freq;
+                block_size = block_size_per_ch;
+                // 1-bit DSD: sample_count is the number of 1-bit samples per channel.
+                total_bits = if bits_per_sample == 8 {
+                    sample_count.saturating_mul(8)
+                } else {
+                    sample_count
+                };
+                found_fmt = true;
+                let skip = (size - 12).saturating_sub(body_len as u64);
+                if skip > 0 {
+                    file.seek(SeekFrom::Current(skip as i64))
+                        .map_err(|e| format!("DSF seek failed: {e}"))?;
+                }
+            }
+            b"data" => {
+                data_offset = file
+                    .stream_position()
+                    .map_err(|e| format!("DSF seek failed: {e}"))?;
+                data_size = size - 12;
+                found_data = true;
+                break;
+            }
+            _ => {
+                let skip = size - 12;
+                file.seek(SeekFrom::Current(skip as i64))
+                    .map_err(|e| format!("DSF seek failed: {e}"))?;
+            }
+        }
+    }
+
+    if !found_fmt || !found_data {
+        return Err("DSF file is missing fmt/data chunks".to_string());
+    }
+    let bytes_per_channel = ((total_bits + 7) / 8).min(data_size / channels.max(1) as u64);
+    if bytes_per_channel == 0 {
+        return Err("DSF data chunk is empty".to_string());
+    }
+
+    Ok(ParsedDsd {
+        container: DsdContainer::Dsf {
+            data_offset,
+            block_size_per_channel: block_size as u64,
+            bytes_per_channel,
+        },
+        dsd_rate_hz,
+        channels,
+        total_bits_per_channel: bytes_per_channel.saturating_mul(8).min(total_bits),
+    })
+}
+
+fn read_u16_be_file(f: &mut File) -> Result<u16, String> {
+    let mut b = [0u8; 2];
+    f.read_exact(&mut b)
+        .map_err(|e| format!("DFF header read failed: {e}"))?;
+    Ok(u16::from_be_bytes(b))
+}
+
+fn read_u32_be_file(f: &mut File) -> Result<u32, String> {
+    let mut b = [0u8; 4];
+    f.read_exact(&mut b)
+        .map_err(|e| format!("DFF header read failed: {e}"))?;
+    Ok(u32::from_be_bytes(b))
+}
+
+fn read_u64_be_file(f: &mut File) -> Result<u64, String> {
+    let mut b = [0u8; 8];
+    f.read_exact(&mut b)
+        .map_err(|e| format!("DFF header read failed: {e}"))?;
+    Ok(u64::from_be_bytes(b))
+}
+
+fn parse_dff_header(file: &mut File, path: &Path) -> Result<ParsedDsd, String> {
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("DFF seek failed: {e}"))?;
+    let mut hdr = [0u8; 12];
+    file.read_exact(&mut hdr)
+        .map_err(|_| format!("Invalid DFF file (truncated FRM8 header): {}", path.display()))?;
+    if &hdr[0..4] != b"FRM8" {
+        return Err(format!("Invalid DFF signature for {}", path.display()));
+    }
+    let _frm8_size = u64::from_be_bytes(hdr[4..12].try_into().unwrap());
+    let mut form = [0u8; 4];
+    file.read_exact(&mut form)
+        .map_err(|e| format!("DFF form type read failed: {e}"))?;
+    if &form != b"DSD " {
+        return Err(format!(
+            "Unsupported DFF form type '{}' (only uncompressed DSD is supported)",
+            String::from_utf8_lossy(&form)
+        ));
+    }
+
+    let mut dsd_rate_hz = 0u32;
+    let mut channels = 0u16;
+    let mut data_offset = 0u64;
+    let mut data_size = 0u64;
+    let mut found_data = false;
+    let mut compression = String::from("DSD ");
+
+    const MAX_CHUNKS: usize = 128;
+    for _ in 0..MAX_CHUNKS {
+        let mut ch_hdr = [0u8; 12];
+        if file.read_exact(&mut ch_hdr).is_err() {
+            break;
+        }
+        let id = [ch_hdr[0], ch_hdr[1], ch_hdr[2], ch_hdr[3]];
+        let size = u64::from_be_bytes(ch_hdr[4..12].try_into().unwrap());
+        if size < 12 {
+            break;
+        }
+        let body_len = size - 12;
+        match &id {
+            b"PROP" => {
+                let prop_start = file
+                    .stream_position()
+                    .map_err(|e| format!("DFF seek failed: {e}"))?;
+                let prop_end = prop_start + body_len;
+                let mut prop_form = [0u8; 4];
+                if file.read_exact(&mut prop_form).is_ok() && &prop_form == b"SND " {
+                    loop {
+                        let pos = file
+                            .stream_position()
+                            .map_err(|e| format!("DFF seek failed: {e}"))?;
+                        if pos + 12 > prop_end {
+                            break;
+                        }
+                        let mut sub_hdr = [0u8; 12];
+                        if file.read_exact(&mut sub_hdr).is_err() {
+                            break;
+                        }
+                        let sub_id = [
+                            sub_hdr[0], sub_hdr[1], sub_hdr[2], sub_hdr[3],
+                        ];
+                        let sub_size = u64::from_be_bytes(sub_hdr[4..12].try_into().unwrap());
+                        if sub_size < 12 {
+                            break;
+                        }
+                        let sub_body = sub_size - 12;
+                        match &sub_id {
+                            b"FS  " => {
+                                if sub_body < 4 {
+                                    return Err("Truncated DFF FS chunk".to_string());
+                                }
+                                dsd_rate_hz = read_u32_be_file(file)?;
+                                let skip = sub_body.saturating_sub(4);
+                                if skip > 0 {
+                                    file.seek(SeekFrom::Current(skip as i64))
+                                        .map_err(|e| format!("DFF seek failed: {e}"))?;
+                                }
+                            }
+                            b"CHNL" => {
+                                if sub_body < 2 {
+                                    return Err("Truncated DFF CHNL chunk".to_string());
+                                }
+                                let ch = read_u16_be_file(file)?;
+                                if ch == 0 || ch > 16 {
+                                    return Err(format!("Invalid DFF channel count: {ch}"));
+                                }
+                                channels = ch;
+                                let skip = sub_body.saturating_sub(2);
+                                if skip > 0 {
+                                    file.seek(SeekFrom::Current(skip as i64))
+                                        .map_err(|e| format!("DFF seek failed: {e}"))?;
+                                }
+                            }
+                            b"CMPR" => {
+                                if sub_body >= 4 {
+                                    let mut cc = [0u8; 4];
+                                    file.read_exact(&mut cc)
+                                        .map_err(|e| format!("DFF CMPR read failed: {e}"))?;
+                                    compression = String::from_utf8_lossy(&cc).to_string();
+                                    let skip = sub_body.saturating_sub(4);
+                                    if skip > 0 {
+                                        file.seek(SeekFrom::Current(skip as i64))
+                                            .map_err(|e| format!("DFF seek failed: {e}"))?;
+                                    }
+                                } else {
+                                    file.seek(SeekFrom::Current(sub_body as i64))
+                                        .map_err(|e| format!("DFF seek failed: {e}"))?;
+                                }
+                            }
+                            _ => {
+                                file.seek(SeekFrom::Current(sub_body as i64))
+                                    .map_err(|e| format!("DFF seek failed: {e}"))?;
+                            }
+                        }
+                    }
+                }
+                let _ = prop_end;
+                file.seek(SeekFrom::Start(prop_start + body_len))
+                    .map_err(|e| format!("DFF seek failed: {e}"))?;
+            }
+            b"DSD " => {
+                data_offset = file
+                    .stream_position()
+                    .map_err(|e| format!("DFF seek failed: {e}"))?;
+                data_size = body_len;
+                found_data = true;
+                break;
+            }
+            _ => {
+                file.seek(SeekFrom::Current(body_len as i64))
+                    .map_err(|e| format!("DFF seek failed: {e}"))?;
+            }
+        }
+    }
+
+    if compression != "DSD " {
+        return Err(format!(
+            "Unsupported DFF compression '{}' (DST is not supported; use uncompressed DSD)",
+            compression
+        ));
+    }
+    if !found_data || dsd_rate_hz == 0 || channels == 0 {
+        return Err("DFF file is missing DSD/FS/CHNL chunks".to_string());
+    }
+
+    let bytes_per_channel = (data_size / channels as u64).max(0);
+    if bytes_per_channel == 0 {
+        return Err("DFF DSD chunk is empty".to_string());
+    }
+
+    Ok(ParsedDsd {
+        container: DsdContainer::Dff {
+            data_offset,
+            bytes_per_channel,
+            msb_first: true,
+        },
+        dsd_rate_hz,
+        channels,
+        total_bits_per_channel: bytes_per_channel.saturating_mul(8),
+    })
 }
 
 /// FFmpeg subprocess fallback decoder streaming raw 32-bit signed PCM (`s32le`) over stdout.
@@ -377,21 +1136,7 @@ impl FfmpegDecoder {
             32
         };
 
-        // For DSD (.dsf/.dff) which runs at MHz 1-bit PDM rates, decode to high-rate 352.8kHz/176.4kHz PCM
-        // via FFmpeg's dsd2pcm filter so standard PCM audio sinks and VU meters receive valid PCM frames.
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default();
-        if ext == "dsf" || ext == "dff" {
-            sample_rate_hz = if sample_rate_hz >= 5_644_800 {
-                176_400
-            } else {
-                88_200
-            };
-            bit_depth = 24;
-        } else if sample_rate_hint == 0 {
+        if sample_rate_hint == 0 {
             if let Some((sr, ch, bd)) = probe_stream_with_ffprobe(path) {
                 sample_rate_hz = sr;
                 channels = ch;
@@ -561,10 +1306,11 @@ fn probe_stream_with_ffprobe(path: &Path) -> Option<(u32, u16, u32)> {
     Some((sr.max(8_000), ch.max(1), bd))
 }
 
-/// Hybrid decoder using `symphonia` with automatic fallback to `ffmpeg`.
+/// Hybrid decoder: native DSD for `.dsf`/`.dff`, `symphonia` with automatic `ffmpeg` fallback.
 pub enum AudioDecoder {
     Symphonia(SymphoniaDecoder),
     Ffmpeg(FfmpegDecoder),
+    Dsd(DsdDecoder),
 }
 
 impl AudioDecoder {
@@ -575,22 +1321,64 @@ impl AudioDecoder {
         bit_depth_hint: u32,
         start_ms: u64,
     ) -> Result<Self, String> {
+        Self::open_with_dsd(
+            path,
+            sample_rate_hint,
+            channels_hint,
+            bit_depth_hint,
+            start_ms,
+            DsdMode::Pcm,
+        )
+    }
+
+    pub fn open_with_dsd(
+        path: &Path,
+        sample_rate_hint: u32,
+        channels_hint: u16,
+        bit_depth_hint: u32,
+        start_ms: u64,
+        dsd_mode: DsdMode,
+    ) -> Result<Self, String> {
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_default();
 
+        if ext == "dsf" || ext == "dff" {
+            // Native pure-Rust DSD decoding. Errors are surfaced verbatim to the UI.
+            let dsd = DsdDecoder::open(path, dsd_mode, start_ms)?;
+            return Ok(Self::Dsd(dsd));
+        }
+
         // Formats not natively decoded by Symphonia 0.5 go straight to FFmpeg fallback.
-        let force_ffmpeg = matches!(ext.as_str(), "dsf" | "dff" | "ape" | "opus" | "wv");
+        let force_ffmpeg = matches!(ext.as_str(), "ape" | "opus" | "wv");
 
         if !force_ffmpeg {
-            if let Ok(sym) = SymphoniaDecoder::open(path, start_ms) {
-                return Ok(Self::Symphonia(sym));
+            match SymphoniaDecoder::open(path, start_ms) {
+                Ok(sym) => return Ok(Self::Symphonia(sym)),
+                Err(sym_err) => {
+                    // Keep the real Symphonia error if FFmpeg also cannot open the file.
+                    let ff = FfmpegDecoder::open(
+                        path,
+                        sample_rate_hint,
+                        channels_hint,
+                        bit_depth_hint,
+                        start_ms,
+                    )
+                    .map_err(|ff_err| format!("{sym_err} | {ff_err}"))?;
+                    return Ok(Self::Ffmpeg(ff));
+                }
             }
         }
 
-        let ff = FfmpegDecoder::open(path, sample_rate_hint, channels_hint, bit_depth_hint, start_ms)?;
+        let ff = FfmpegDecoder::open(
+            path,
+            sample_rate_hint,
+            channels_hint,
+            bit_depth_hint,
+            start_ms,
+        )?;
         Ok(Self::Ffmpeg(ff))
     }
 
@@ -598,6 +1386,7 @@ impl AudioDecoder {
         match self {
             Self::Symphonia(s) => s.spec(),
             Self::Ffmpeg(f) => f.spec(),
+            Self::Dsd(d) => d.spec(),
         }
     }
 
@@ -605,6 +1394,7 @@ impl AudioDecoder {
         match self {
             Self::Symphonia(s) => s.next_frame(),
             Self::Ffmpeg(f) => f.next_frame(),
+            Self::Dsd(d) => d.next_frame(),
         }
     }
 
@@ -612,7 +1402,12 @@ impl AudioDecoder {
         match self {
             Self::Symphonia(s) => s.seek(position_ms),
             Self::Ffmpeg(f) => f.seek(position_ms),
+            Self::Dsd(d) => d.seek(position_ms),
         }
+    }
+
+    pub fn is_dop(&self) -> bool {
+        matches!(self, Self::Dsd(d) if d.mode == DsdMode::Dop)
     }
 }
 
@@ -687,6 +1482,84 @@ mod tests {
         if let Ok(mut dec) = res {
             // Even if FFmpeg spawns, decoding corrupted data returns Ok(None) or Err, never panics.
             let _ = dec.next_frame();
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn write_test_dsf(path: &Path, dsd_rate: u32, bits_per_channel: u64) {
+        let channels: u32 = 2;
+        let block_size: u32 = 4096;
+        let bytes_per_channel = ((bits_per_channel + 7) / 8) as usize;
+        let blocks = (bytes_per_channel + block_size as usize - 1) / block_size as usize;
+        let data_bytes = (blocks * channels as usize * block_size as usize) as u64;
+        let total_size = 28 + 52 + 12 + data_bytes;
+
+        let mut f = File::create(path).unwrap();
+        f.write_all(b"DSD ").unwrap();
+        f.write_all(&28u64.to_le_bytes()).unwrap();
+        f.write_all(&total_size.to_le_bytes()).unwrap();
+        f.write_all(&0u64.to_le_bytes()).unwrap();
+        // fmt chunk (52 bytes: 12 header + 40 body)
+        f.write_all(b"fmt ").unwrap();
+        f.write_all(&52u64.to_le_bytes()).unwrap();
+        f.write_all(&1u32.to_le_bytes()).unwrap(); // version
+        f.write_all(&0u32.to_le_bytes()).unwrap(); // format id
+        f.write_all(&2u32.to_le_bytes()).unwrap(); // channel type stereo
+        f.write_all(&channels.to_le_bytes()).unwrap();
+        f.write_all(&dsd_rate.to_le_bytes()).unwrap();
+        f.write_all(&1u32.to_le_bytes()).unwrap(); // bits per sample
+        f.write_all(&bits_per_channel.to_le_bytes()).unwrap();
+        f.write_all(&block_size.to_le_bytes()).unwrap();
+        f.write_all(&0u32.to_le_bytes()).unwrap(); // reserved
+        // data chunk with alternating silence pattern 0xAA/0x55
+        f.write_all(b"data").unwrap();
+        f.write_all(&(12 + data_bytes).to_le_bytes()).unwrap();
+        for _ in 0..(blocks * block_size as usize) {
+            let mut blk = vec![0xAAu8; block_size as usize];
+            for (i, b) in blk.iter_mut().enumerate() {
+                *b = if i % 2 == 0 { 0xAA } else { 0x55 };
+            }
+            f.write_all(&blk).unwrap();
+            f.write_all(&blk).unwrap();
+        }
+    }
+
+    #[test]
+    fn decodes_native_dsf_to_pcm_and_dop() {
+        let dir = std::env::temp_dir().join("kuroaudio_dsd_test");
+        let _ = fs::create_dir_all(&dir);
+        let dsf_path = dir.join("tone.dsf");
+        let dsd_rate = 2_822_400u32;
+        let bits_per_channel = dsd_rate as u64; // 1 second
+        write_test_dsf(&dsf_path, dsd_rate, bits_per_channel);
+
+        let mut pcm = AudioDecoder::open(&dsf_path, dsd_rate, 2, 1, 0).unwrap();
+        assert_eq!(pcm.spec().backend, DecoderBackend::DsdNative);
+        assert_eq!(pcm.spec().sample_rate_hz, 88_200);
+        let mut total = 0usize;
+        while let Some(frame) = pcm.next_frame().unwrap() {
+            total += frame.frames;
+        }
+        assert_eq!(total, 88_200);
+
+        let mut dop =
+            AudioDecoder::open_with_dsd(&dsf_path, dsd_rate, 2, 1, 0, DsdMode::Dop).unwrap();
+        assert_eq!(dop.spec().sample_rate_hz, 176_400);
+        let first = dop.next_frame().unwrap().unwrap();
+        match &first.buffer {
+            PcmBuffer::Dop24(words) => {
+                assert_eq!(words.len(), first.frames * 2);
+                assert_eq!((words[0] >> 16) & 0xFF, 0x05);
+                assert_eq!((words[first.channels as usize] >> 16) & 0xFF, 0x05);
+            }
+            _ => panic!("expected Dop24 buffer"),
+        }
+        dop.seek(500).unwrap();
+        let mid = dop.next_frame().unwrap().unwrap();
+        // 176_400 frames per second, marker parity at frame 88_200 (even) -> 0x05
+        if let PcmBuffer::Dop24(words) = &mid.buffer {
+            assert_eq!((words[0] >> 16) & 0xFF, 0x05);
         }
 
         let _ = fs::remove_dir_all(&dir);
