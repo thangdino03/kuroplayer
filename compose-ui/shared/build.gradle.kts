@@ -146,7 +146,7 @@ kotlin {
         }
 
         val jvmCommonMain by creating {
-            dependsOn(commonMain, generateUniffiBindings)
+            dependsOn(commonMain)
             kotlin.srcDir(uniffiKotlinOutDir)
             dependencies {
                 compileOnly(libs.jna)
@@ -198,6 +198,13 @@ tasks.withType<KotlinCompilationTask<*>>().configureEach {
     if (name != "compileCommonMainKotlinMetadata") {
         dependsOn(generateUniffiBindings)
     }
+}
+
+// Ensure all Kotlin compile tasks depend on UniFFI bindings generation
+tasks.matching {
+    it.name.startsWith("compile") && it.name.contains("Kotlin")
+}.configureEach {
+    dependsOn("generateUniffiBindings")
 }
 
 tasks.named("jvmProcessResources") {
