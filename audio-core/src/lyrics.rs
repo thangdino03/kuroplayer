@@ -60,7 +60,7 @@ fn is_timestamp_inner(s: &str) -> bool {
     !rest.is_empty() && rest.len() <= 2 && rest.chars().all(|c| c.is_ascii_digit())
 }
 
-/// Removes karaoke/word tags `<mm:ss.xx>` and inline timestamps `[mm:ss.xx]` anywhere in text.
+/// Removes karaoke/word tags `<mm:ss.xx>` and inline timestamps `[mm:ss.xx]` (including spaced ones) anywhere in text.
 pub fn strip_inline_timestamps(input: &str) -> String {
     let chars: Vec<char> = input.chars().collect();
     let mut out = String::with_capacity(input.len());
@@ -70,7 +70,7 @@ pub fn strip_inline_timestamps(input: &str) -> String {
         if ch == '<' || ch == '[' {
             let close = if ch == '<' { '>' } else { ']' };
             if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == close) {
-                let inner: String = chars[i + 1..i + 1 + rel_end].iter().collect();
+                let inner: String = chars[i + 1..i + 1 + rel_end].iter().filter(|c| !c.is_whitespace()).collect();
                 if is_timestamp_inner(&inner) {
                     i += rel_end + 2;
                     continue;

@@ -1164,17 +1164,6 @@ private fun LyricLineRow(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        if (showTranslationLine) {
-            Text(
-                text = translation,
-                color = if (isActive) KuroColors.TextPrimary.copy(alpha = 0.88f) else KuroColors.TextSecondary,
-                fontSize = if (isActive) 16.sp else 13.sp,
-                lineHeight = if (isActive) 22.sp else 18.sp,
-                fontFamily = KuroSans,
-                fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
         if (showTranslitLine) {
             Text(
                 text = translit,
@@ -1183,6 +1172,17 @@ private fun LyricLineRow(
                 lineHeight = if (isActive) 20.sp else 17.sp,
                 fontFamily = KuroSans,
                 fontWeight = FontWeight.Normal,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (showTranslationLine) {
+            Text(
+                text = translation,
+                color = if (isActive) KuroColors.TextPrimary.copy(alpha = 0.88f) else KuroColors.TextSecondary,
+                fontSize = if (isActive) 16.sp else 13.sp,
+                lineHeight = if (isActive) 22.sp else 18.sp,
+                fontFamily = KuroSans,
+                fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
