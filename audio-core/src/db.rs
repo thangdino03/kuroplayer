@@ -214,10 +214,11 @@ impl LibraryDb {
                 })
                 .map_err(|e| format!("Failed to iterate existing tracks: {e}"))?;
             for item in rows.flatten() {
+                let path = item.0.clone();
                 if item.2 == folder_id {
-                    cached_mtimes.insert(item.0, item.1);
+                    cached_mtimes.insert(path, item.1);
                 }
-                prev_folder.insert(item.0, item.2);
+                prev_folder.insert(path, item.2);
             }
         }
 
