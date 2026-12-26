@@ -936,13 +936,6 @@ fn read_u32_be_file(f: &mut File) -> Result<u32, String> {
     Ok(u32::from_be_bytes(b))
 }
 
-fn read_u64_be_file(f: &mut File) -> Result<u64, String> {
-    let mut b = [0u8; 8];
-    f.read_exact(&mut b)
-        .map_err(|e| format!("DFF header read failed: {e}"))?;
-    Ok(u64::from_be_bytes(b))
-}
-
 fn parse_dff_header(file: &mut File, path: &Path) -> Result<ParsedDsd, String> {
     file.seek(SeekFrom::Start(0))
         .map_err(|e| format!("DFF seek failed: {e}"))?;

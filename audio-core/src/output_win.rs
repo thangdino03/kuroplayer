@@ -17,8 +17,6 @@ mod imp {
     use std::collections::VecDeque;
     use std::ptr;
     use std::slice;
-    use std::thread;
-    use std::time::Duration;
     use windows::core::{GUID, PCWSTR};
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Foundation::HANDLE;
