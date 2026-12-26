@@ -75,7 +75,7 @@ jobs:
 
       - name: Cross-compile audio-core (arm64-v8a)
         working-directory: audio-core
-        run: cargo ndk -t arm64-v8a -o ../compose-ui/androidApp/src/main/jniLibs build --release --lib
+        run: cargo ndk -t arm64-v8a --platform 26 -o ../compose-ui/androidApp/src/main/jniLibs build --release --lib
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
