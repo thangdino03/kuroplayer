@@ -228,14 +228,14 @@ class KuroPlayerViewModel(
     // ---------------- Settings load / persist ----------------
 
     private fun loadSettings() {
-        lyricsTargetLang = KuroEngine.getSetting(KEY_TARGET_LANG, systemLanguageCode()) ?: systemLanguageCode()
+        _lyricsTargetLang = KuroEngine.getSetting(KEY_TARGET_LANG, systemLanguageCode()) ?: systemLanguageCode()
         _autoFetchLyrics = KuroEngine.getSetting(KEY_AUTO_LYRICS, "true") != "false"
         _vuMeterEnabled = KuroEngine.getSetting(KEY_VU, "true") != "false"
         _blurredBackground = KuroEngine.getSetting(KEY_BLUR, "true") != "false"
         _startFullscreen = KuroEngine.getSetting(KEY_FULLSCREEN, "false") == "true"
         val customControls = isWindowsPlatform &&
             KuroEngine.getSetting(KEY_CUSTOM_WINDOW, "true") != "false"
-        customWindowControls = customControls
+        _customWindowControls = customControls
         preferredCustomWindowControls = customControls
         shuffleEnabled = KuroEngine.getSetting(KEY_SHUFFLE, "false") == "true"
         repeatMode = when (KuroEngine.getSetting(KEY_REPEAT, "OFF")) {
@@ -263,7 +263,7 @@ class KuroPlayerViewModel(
         KuroEngine.setEqEnabled(eqEnabled)
 
         lyrics = lyrics.copy(targetLanguage = lyricsTargetLang)
-        isFullscreen = startFullscreen
+        _isFullscreen = startFullscreen
         if (startFullscreen) {
             KuroWindowBridge.setFullscreen?.invoke(true)
         }
