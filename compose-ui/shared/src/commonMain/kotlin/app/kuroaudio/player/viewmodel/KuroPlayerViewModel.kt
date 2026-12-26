@@ -162,8 +162,8 @@ class KuroPlayerViewModel(
     private var _startFullscreen by mutableStateOf(false)
     val startFullscreen: Boolean get() = _startFullscreen
     /** Custom title bar actually applied to the window at launch (read-only during runtime). */
-    var customWindowControls by mutableStateOf(isWindowsPlatform)
-        private set
+    private var _customWindowControls by mutableStateOf(isWindowsPlatform)
+    val customWindowControls: Boolean get() = _customWindowControls
     /** Persisted preference shown in Settings; takes effect after an app restart. */
     var preferredCustomWindowControls by mutableStateOf(isWindowsPlatform)
         private set
