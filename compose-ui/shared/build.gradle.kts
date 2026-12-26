@@ -120,6 +120,13 @@ val generateUniffiBindings by tasks.registering(Exec::class) {
             outDirFile.absolutePath,
         )
     }
+
+    doLast {
+        val outDirFile = uniffiKotlinOutDir.get().asFile
+        val ktFiles = outDirFile.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        println("UniFFI generated ${ktFiles.size} Kotlin file(s) in ${outDirFile.absolutePath}:")
+        ktFiles.forEach { println(" - ${it.relativeTo(outDirFile)}") }
+    }
 }
 
 kotlin {
@@ -147,7 +154,7 @@ kotlin {
 
         val jvmCommonMain by creating {
             dependsOn(commonMain)
-            kotlin.srcDir(uniffiKotlinOutDir)
+            kotlin.srcDir(layout.buildDirectory.dir("generated/uniffi/kotlin").get().asFile)
             dependencies {
                 compileOnly(libs.jna)
             }
