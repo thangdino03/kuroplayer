@@ -18,33 +18,23 @@ object KuroColors {
     val TextPrimary = Color(0xFFF4F4F6)
     val TextSecondary = Color(0xFF8E8E98)
     val Accent = Color(0xFF10E856)
+    val VuRed = Color(0xFFFF2A2A)
+    val BadgeHiRes = Color(0xFFE8B931)
+    val BadgeDsd = Color(0xFFB57BFF)
 }
-
-private val KuroDarkColorScheme = darkColorScheme(
-    primary = KuroColors.Accent,
-    onPrimary = KuroColors.Background,
-    background = KuroColors.Background,
-    onBackground = KuroColors.TextPrimary,
-    surface = KuroColors.Surface,
-    onSurface = KuroColors.TextPrimary,
-    surfaceVariant = KuroColors.SurfaceElevated,
-    onSurfaceVariant = KuroColors.TextSecondary,
-    outline = KuroColors.Border,
-    outlineVariant = KuroColors.Border,
-)
 
 private val KuroTypography = Typography(
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        letterSpacing = 0.5.sp,
+        fontSize = 18.sp,
+        letterSpacing = 0.6.sp,
         color = KuroColors.TextPrimary,
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
+        fontSize = 14.sp,
         letterSpacing = 0.2.sp,
         color = KuroColors.TextPrimary,
     ),
@@ -58,15 +48,31 @@ private val KuroTypography = Typography(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        letterSpacing = 1.2.sp,
+        letterSpacing = 0.8.sp,
         color = KuroColors.TextSecondary,
     ),
 )
 
 @Composable
-fun KuroTheme(content: @Composable () -> Unit) {
+fun KuroTheme(
+    accentColor: Color = KuroColors.Accent,
+    content: @Composable () -> Unit,
+) {
+    val colorScheme = darkColorScheme(
+        primary = accentColor,
+        onPrimary = KuroColors.Background,
+        background = KuroColors.Background,
+        onBackground = KuroColors.TextPrimary,
+        surface = KuroColors.Surface,
+        onSurface = KuroColors.TextPrimary,
+        surfaceVariant = KuroColors.SurfaceElevated,
+        onSurfaceVariant = KuroColors.TextSecondary,
+        outline = KuroColors.Border,
+        outlineVariant = KuroColors.Border,
+    )
+
     MaterialTheme(
-        colorScheme = KuroDarkColorScheme,
+        colorScheme = colorScheme,
         typography = KuroTypography,
         content = content,
     )

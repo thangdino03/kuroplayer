@@ -3,6 +3,7 @@ package app.kuroaudio.player.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,13 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,19 +23,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.kuroaudio.player.bridge.KuroEngine
+import app.kuroaudio.player.bridge.defaultLibraryDbPath
+import app.kuroaudio.player.ui.components.MiniPlayerBar
+import app.kuroaudio.player.ui.screens.FolderBrowserScreen
+import app.kuroaudio.player.ui.screens.LibraryScreen
 import app.kuroaudio.player.ui.theme.KuroColors
 import app.kuroaudio.player.ui.theme.KuroTheme
+import app.kuroaudio.player.viewmodel.KuroPlayerViewModel
+import app.kuroaudio.player.viewmodel.MainNavTab
 
 @Composable
-fun KuroApp() {
-    val engineStatus = remember { KuroEngine.getStatus() }
+fun KuroApp(
+    dbPath: String = defaultLibraryDbPath(),
+) {
+    val vm = remember(dbPath) { KuroPlayerViewModel(dbPath = dbPath) }
 
-    KuroTheme {
+    KuroTheme(accentColor = vm.accentColor) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = KuroColors.Background,
@@ -45,117 +52,114 @@ fun KuroApp() {
             shadowElevation = 0.dp,
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Top Header
+                // Top Header + Navigation Tabs + Search
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(KuroColors.Background)
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Text(
                         text = "KUROAUDIO",
                         style = MaterialTheme.typography.titleLarge,
                     )
-                    Text(
-                        text = "BIT-PERFECT PLAYER",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
 
-                HorizontalDivider(thickness = 1.dp, color = KuroColors.Border)
-
-                // Center Content
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Surface(
-                        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        color = KuroColors.Surface,
-                        border = BorderStroke(1.dp, KuroColors.Border),
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(28.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MainNavTab.entries.forEach { tab ->
+                            val selected = tab == vm.mainTab
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (selected) KuroColors.SurfaceElevated else KuroColors.Background,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) KuroColors.Accent else KuroColors.Border,
+                                ),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                                modifier = Modifier.clickable { vm.selectMainTab(tab) },
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(KuroColors.Accent, CircleShape),
-                                )
                                 Text(
-                                    text = "RUST AUDIO CORE",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = tab.title,
+                                    color = if (selected) KuroColors.TextPrimary else KuroColors.TextSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
-                            }
-
-                            Text(
-                                text = engineStatus,
-                                color = KuroColors.TextPrimary,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFamily = FontFamily.SansSerif,
-                            )
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(KuroColors.SurfaceElevated, RoundedCornerShape(6.dp))
-                                    .border(1.dp, KuroColors.Border, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "BRIDGE",
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(
-                                        text = "UniFFI -> Kotlin Compose Multiplatform",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                }
                             }
                         }
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    // Quick Search Bar
+                    Box(
+                        modifier = Modifier
+                            .width(240.dp)
+                            .background(KuroColors.SurfaceElevated, RoundedCornerShape(6.dp))
+                            .border(1.dp, KuroColors.Border, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        if (vm.searchQuery.isEmpty()) {
+                            Text(
+                                text = "Tìm bài hát, ca sĩ, album...",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        BasicTextField(
+                            value = vm.searchQuery,
+                            onValueChange = vm::updateSearchQuery,
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = KuroColors.TextPrimary,
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.SansSerif,
+                            ),
+                            cursorBrush = SolidColor(KuroColors.Accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
 
                 HorizontalDivider(thickness = 1.dp, color = KuroColors.Border)
 
-                // Bottom Status Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(KuroColors.Background)
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "app.kuroaudio.player",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Text(
-                        text = "FLAT DARK MINIMALIST",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
+                // Active Screen
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when (vm.mainTab) {
+                        MainNavTab.LIBRARY -> {
+                            LibraryScreen(
+                                subTab = vm.librarySubTab,
+                                tracks = vm.filteredTracks,
+                                activeTrackPath = vm.playbackState.currentTrack?.path,
+                                onSelectSubTab = vm::selectLibrarySubTab,
+                                onPlayTrack = vm::playTrack,
+                            )
+                        }
+
+                        MainNavTab.FOLDERS -> {
+                            FolderBrowserScreen(
+                                folders = vm.folders,
+                                tracks = vm.filteredTracks,
+                                selectedFolderPath = vm.selectedFolderPath,
+                                activeTrackPath = vm.playbackState.currentTrack?.path,
+                                isScanning = vm.isScanning,
+                                onSelectFolder = vm::selectFolder,
+                                onScanFolder = vm::scanFolder,
+                                onRemoveFolder = vm::removeFolder,
+                                onPlayTrack = vm::playTrack,
+                            )
+                        }
+                    }
                 }
+
+                // Bottom Mini Player
+                MiniPlayerBar(
+                    state = vm.playbackState,
+                    onTogglePlayPause = vm::togglePlayPause,
+                    onPrevious = vm::playPrevious,
+                    onNext = vm::playNext,
+                )
             }
         }
     }
