@@ -1017,5 +1017,36 @@ mod tests {
         assert_eq!(transliterate_offline("我爱你").as_deref(), Some("wǒ ài nǐ"));
     }
 }
+
+/// Build a ureq HTTP client with rustls TLS support for Android compatibility.
+/// Uses rustls + webpki-roots instead of the default native TLS,
+/// which fails on Android where /etc/ssl/certs is not available.
+pub fn build_ureq_agent() -> ureq::Agent {
+    // Initialize root certificate store and add webpki-roots TLS server roots
+    // This is needed for Android where /etc/ssl/certs is not available
+    let mut root_store = RootCertStore::empty();
+    // Add the Mozilla-curated server root certificates from webpki-roots
+    for cert in webpki_roots::TLS_SERVER_ROOTS {
+        root_store.add(cert).expect("Failed to add TLS root certificate");
+    }
+
+    // Build rustls ClientConfig using the builder pattern
+    // In rustls 0.23, use .with_root_certificates() and .with_no_client_auth()
+    // instead of .with_safe_defaults() which may not be available
+    let mut client_config = ClientConfig::builder()
+        .with_root_certificates(root_store)
+        .with_no_client_auth();
+
+    // Create TLS config for ureq
+    let tls_config = rustls::client::TlsClientConfig::new(client_config);
+
+    // Build ureq agent with rustls TLS and reasonable timeouts
+    ureq::AgentBuilder::new()
+        .tls_config(std::sync::Arc::new(tls_config))
+        .timeout_connect(10)      // 10 seconds connect timeout
+        .timeout_read(60)         // 60 seconds read timeout
+        .build()
+        .expect("Failed to build ureq agent with rustls TLS")
+}
 f n   b u i l d _ u r e q _ a g e n t ( )   - >   u r e q : :   A g e n t   {   l e t   t l s _ c o n f i g   =   r u s t l s : : C l i e n t C o n f i g : : b u i l d e r ( ) . w i t h _ s a f e _ d e f a u l t s ( ) . w i t h _ r o o t _ c e r t i f i c a t e s ( w e b p k i _ r o o t s : : T L S _ S E R V E R _ R O O T S ) ;   u r e q : : A g e n t B u i l d e r : : n e w ( ) . t l s _ c o n f i g ( t l s _ c o n f i g ) . t i m e o u t ( s t d : : t i m e : : D u r a t i o n : : f r o m _ s e c s ( 8 ) ) . b u i l d ( )   }  
  
