@@ -6,11 +6,13 @@ use lofty::file::TaggedFileExt;
 use lofty::probe::Probe;
 use lofty::tag::ItemKey;
 use pinyin::ToPinyin;
+use rustls::ClientConfig;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use webpki_roots::TLS_SERVER_ROOTS;
 use wana_kana::ConvertJapanese;
 
 /// A single synchronized 3-tier lyric line.
@@ -728,9 +730,7 @@ fn romanize_online(lines: &[String]) -> Option<Vec<String>> {
         return Some(Vec::new());
     }
     let joined = lines.join("\n");
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(8))
-        .build();
+    let agent = build_ureq_agent();
     let resp = agent
         .get("https://translate.googleapis.com/translate_a/single")
         .query("client", "gtx")
