@@ -393,9 +393,8 @@ private fun PlayerLeftPane(
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f, fill = true)
-                .fillMaxWidth(),
-            maxWidth = 340.dp,
-            minWidth = 140.dp,
+                .fillMaxWidth()
+                .widthIn(min = 140.dp, max = 340.dp),
         ) {
             if (coverBitmap != null) {
                 Image(
@@ -1055,6 +1054,7 @@ private fun RightPanel(
                     showTransliteration = showTransliteration && hasTransliteration,
                     showTranslation = showTranslation && canShowTranslation,
                     viewportHeightPx = viewportPx,
+                    lyricsFontScale = lyricsFontScale,
                     onSeekTo = onSeekTo,
                 )
             }
@@ -1153,6 +1153,7 @@ private fun LyricsList(
     showTransliteration: Boolean,
     showTranslation: Boolean,
     viewportHeightPx: Int,
+    lyricsFontScale: Float = 1.0f,
     onSeekTo: (Long) -> Unit,
 ) {
     val listState = rememberLazyListState()
