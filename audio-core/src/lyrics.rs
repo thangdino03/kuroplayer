@@ -6,13 +6,11 @@ use lofty::file::TaggedFileExt;
 use lofty::probe::Probe;
 use lofty::tag::ItemKey;
 use pinyin::ToPinyin;
-use rustls::ClientConfig;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use webpki_roots::TLS_SERVER_ROOTS;
 use wana_kana::ConvertJapanese;
 
 /// A single synchronized 3-tier lyric line.
@@ -1018,33 +1016,10 @@ mod tests {
     }
 }
 
-/// Build a ureq HTTP client with rustls TLS support for Android compatibility.
-/// Uses rustls + webpki-roots instead of the default native TLS,
-/// which fails on Android where /etc/ssl/certs is not available.
+/// Build a ureq HTTP client with TLS enabled (uses ureq's built-in `tls` feature).
 pub fn build_ureq_agent() -> ureq::Agent {
-    // Initialize root certificate store and add webpki-roots TLS server roots
-    // This is needed for Android where /etc/ssl/certs is not available
-    let mut root_store = RootCertStore::empty();
-    // Add the Mozilla-curated server root certificates from webpki-roots
-    for cert in webpki_roots::TLS_SERVER_ROOTS {
-        root_store.add(cert).expect("Failed to add TLS root certificate");
-    }
-
-    // Build rustls ClientConfig using the builder pattern
-    // In rustls 0.23, use .with_root_certificates() and .with_no_client_auth()
-    // instead of .with_safe_defaults() which may not be available
-    let mut client_config = ClientConfig::builder()
-        .with_root_certificates(root_store)
-        .with_no_client_auth();
-
-    // Create TLS config for ureq
-    let tls_config = rustls::client::TlsClientConfig::new(client_config);
-
-    // Build ureq agent with rustls TLS and reasonable timeouts
     ureq::AgentBuilder::new()
-        .tls_config(std::sync::Arc::new(tls_config))
-        .timeout_connect(10)      // 10 seconds connect timeout
-        .timeout_read(60)         // 60 seconds read timeout
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(60))
         .build()
-        .expect("Failed to build ureq agent with rustls TLS")
 }
