@@ -373,11 +373,11 @@ enum PlatformSink {
 }
 
 impl PlatformSink {
-    fn open(config: &OutputConfig, sample_rate_hz: u32, channels: u16, bit_depth: u32) -> Self {
+    fn open(config: &OutputConfig, sample_rate_hz: u32, _channels: u16, bit_depth: u32) -> Self {
         #[cfg(windows)]
         {
             if let Ok(wasapi) =
-                output_win::WasapiOutput::open(config, sample_rate_hz, channels, bit_depth, config.exclusive)
+                output_win::WasapiOutput::open(config, sample_rate_hz, _channels, bit_depth, config.exclusive)
             {
                 return Self::Wasapi(wasapi);
             }
@@ -387,7 +387,7 @@ impl PlatformSink {
                 if let Ok(wasapi) = output_win::WasapiOutput::open(
                     &shared_cfg,
                     sample_rate_hz,
-                    channels,
+                    _channels,
                     bit_depth,
                     false,
                 ) {
@@ -403,7 +403,7 @@ impl PlatformSink {
                 .unwrap_or_else(|e| e.into_inner())
                 .clone();
             if let Ok(and_out) =
-                output_and::AndroidOutput::open(usb_cfg, config, sample_rate_hz, channels, bit_depth)
+                output_and::AndroidOutput::open(usb_cfg, config, sample_rate_hz, _channels, bit_depth)
             {
                 return Self::Android(and_out);
             }
@@ -441,16 +441,16 @@ impl PlatformSink {
 
     fn write_pcm_f32(
         &mut self,
-        samples: &[f32],
-        channels: u16,
-        rate: u32,
+        _samples: &[f32],
+        _channels: u16,
+        _rate: u32,
         frames: usize,
     ) -> Result<usize, String> {
         match self {
             #[cfg(windows)]
-            Self::Wasapi(w) => w.write_pcm_f32(samples, channels, rate, frames),
+            Self::Wasapi(w) => w.write_pcm_f32(_samples, _channels, _rate, frames),
             #[cfg(target_os = "android")]
-            Self::Android(a) => a.write_pcm_f32(samples, channels, rate, frames),
+            Self::Android(a) => a.write_pcm_f32(_samples, _channels, _rate, frames),
             Self::Null(info) => {
                 let ms = ((frames as u64 * 1000) / info.sample_rate_hz.max(1) as u64).clamp(1, 30);
                 thread::sleep(Duration::from_millis(ms));
@@ -459,22 +459,22 @@ impl PlatformSink {
         }
     }
 
-    fn write_dop(&mut self, words: &[i32], channels: u16, frames: usize) -> Result<usize, String> {
+    fn write_dop(&mut self, _words: &[i32], _channels: u16, frames: usize) -> Result<usize, String> {
         match self {
             #[cfg(windows)]
-            Self::Wasapi(w) => w.write_dop(words, channels, frames),
+            Self::Wasapi(w) => w.write_dop(_words, _channels, frames),
             #[cfg(target_os = "android")]
-            Self::Android(a) => a.write_dop(words, channels, frames),
+            Self::Android(a) => a.write_dop(_words, _channels, frames),
             Self::Null(_) => Ok(frames),
         }
     }
 
-    fn outstanding_frames(&self, src_rate: u32) -> f64 {
+    fn outstanding_frames(&self, _src_rate: u32) -> f64 {
         match self {
             #[cfg(windows)]
-            Self::Wasapi(w) => w.outstanding_frames(src_rate),
+            Self::Wasapi(w) => w.outstanding_frames(_src_rate),
             #[cfg(target_os = "android")]
-            Self::Android(a) => a.outstanding_frames(src_rate),
+            Self::Android(a) => a.outstanding_frames(_src_rate),
             Self::Null(_) => 0.0,
         }
     }
