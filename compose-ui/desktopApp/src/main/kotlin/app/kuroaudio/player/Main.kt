@@ -5,6 +5,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -57,34 +61,8 @@ fun main() {
 
         val windowState = rememberWindowState(
             placement = if (launchFullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating,
-            // Kế khước kích thước lưu từ trạng thái trước khi thoát fullscreen,
-            // hoặc kích thước mặc định 1280×760 căn giữa màn hình khi khởi động thường.
-            // savedNormalSize và savedNormalPosition được lưu qua rememberWindowState
-            // khi chuyển giữa Floating <-> Fullscreen thông qua LaunchedEffect đồng bộ.
-            size = remember { mutableStateOf(DpSize(1280.dp, 760.dp)) },
+            size = DpSize(1280.dp, 760.dp),
         )
-
-        // Đồng bộ windowState.placement với viewModel.isFullscreen
-        // mỗi khi viewModel thay đổi, buộc windowState.placement cập nhật ngay lập tức.
-        // Cách này đảm bảo UI và viewModel luôn cùng bước, tránh việc bấm nút "Toàn màn hình"
-        // nhưng cửa sổ vẫn kẹt Fullscreen và mất thanh tiêu đề _ □ ×.
-        LaunchedEffect(viewModel.isFullscreen) {
-            when (viewModel.isFullscreen) {
-                true -> windowState.placement = WindowPlacement.Fullscreen
-                false -> {
-                    // Khôi phục về Floating và đưa về kích thước/position lưu trước đó
-                    // savedNormalSize/SavedNormalPosition sẽ được keep bởi rememberWindowState
-                    // nếu config không có save/restore thì dùng mặc định 1280×760 căn giữa.
-                    windowState.placement = WindowPlacement.Floating
-                    // Đưa window về trung tâm màn hình với kích thước mặc định
-                    window.setSize(1280.toInt(), 760.toInt())
-                    window.setLocation(
-                        (GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds.width - 1280) / 2,
-                        (GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds.height - 760) / 2
-                    )
-                }
-            }
-        }
 
         var previousPlacement by remember { mutableStateOf(WindowPlacement.Floating) }
 
@@ -93,15 +71,23 @@ fun main() {
             title = "KuroAudio",
             undecorated = launchCustomTitleBar,
             state = windowState,
-            modifier = Modifier.onKeyEvent {
-                if (it.key == Key.F11 && it.eventType == KeyEventType.KeyDown) {
-                    // F11: bật/tắt toàn màn hình
-                    KuroWindowBridge.setFullscreen(windowState.placement != WindowPlacement.Fullscreen)
-                } else if (it.key == Key.Escape && it.eventType == KeyEventType.KeyDown) {
-                    // Esc: thoát toàn màn hình nếu đang ở Fullscreen
-                    if (windowState.placement == WindowPlacement.Fullscreen) {
-                        KuroWindowBridge.setFullscreen(false)
+            onPreviewKeyEvent = { event ->
+                if (event.type != KeyEventType.KeyDown) {
+                    false
+                } else when (event.key) {
+                    Key.F11 -> {
+                        KuroWindowBridge.setFullscreen?.invoke(windowState.placement != WindowPlacement.Fullscreen)
+                        true
                     }
+                    Key.Escape -> {
+                        if (windowState.placement == WindowPlacement.Fullscreen) {
+                            KuroWindowBridge.setFullscreen?.invoke(false)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
                 }
             },
         ) {
