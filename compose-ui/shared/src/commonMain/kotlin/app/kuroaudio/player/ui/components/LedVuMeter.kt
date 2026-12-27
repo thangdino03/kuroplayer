@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.kuroaudio.player.bridge.KuroEngine
 import app.kuroaudio.player.bridge.VuSnapshot
 import app.kuroaudio.player.ui.theme.KuroColors
 import app.kuroaudio.player.ui.theme.KuroMono
@@ -56,16 +57,12 @@ private val GREEN_DIM = Color(0xFF092618)
 private val RED_LIT = Color(0xFFFF2A2A)
 private val RED_DIM = Color(0xFF2B0909)
 
-/** Attack ~24 ms (linear-ish blend per frame), decay exponential tau ~300 ms. */
+/** Instant attack (zero latency), crisp exponential decay tau ~180 ms. */
 private fun ballisticStep(current: Float, target: Float, dtSeconds: Float): Float {
+    if (target >= current) return target
     val dt = dtSeconds.coerceIn(0f, 0.1f)
-    return if (target >= current) {
-        val factor = (dt / 0.024f).coerceIn(0f, 1f)
-        current + (target - current) * factor
-    } else {
-        val factor = 1f - exp(-dt / 0.300f)
-        current + (target - current) * factor
-    }
+    val factor = 1f - exp(-dt / 0.180f)
+    return current + (target - current) * factor
 }
 
 /** Maps a VU dB value to a fractional LED position in [0, 13]. */
@@ -102,25 +99,31 @@ fun LedVuMeter(
     var displayL by remember { mutableStateOf(-24f) }
     var displayR by remember { mutableStateOf(-24f) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(active) {
         var lastFrameNanos = 0L
         while (isActive) {
             withFrameNanos { frameNanos ->
-                if (lastFrameNanos != 0L) {
-                    val dt = ((frameNanos - lastFrameNanos) / 1_000_000_000.0).toFloat()
-                    val snap = latest.value
-                    val targetL: Float
-                    val targetR: Float
-                    if (latestActive.value) {
-                        targetL = max(snap.leftRmsDb, snap.leftPeakDb - 4.5f).coerceIn(-30f, 12.6f)
-                        targetR = max(snap.rightRmsDb, snap.rightPeakDb - 4.5f).coerceIn(-30f, 12.6f)
-                    } else {
-                        targetL = -30f
-                        targetR = -30f
-                    }
-                    displayL = ballisticStep(displayL, targetL, dt)
-                    displayR = ballisticStep(displayR, targetR, dt)
+                val dt = if (lastFrameNanos != 0L) {
+                    ((frameNanos - lastFrameNanos) / 1_000_000_000.0).toFloat()
+                } else {
+                    0.016f
                 }
+                val snap = if (latestActive.value) {
+                    runCatching { KuroEngine.getVuLevels() }.getOrDefault(latest.value)
+                } else {
+                    latest.value
+                }
+                val targetL: Float
+                val targetR: Float
+                if (latestActive.value) {
+                    targetL = max(snap.leftRmsDb, snap.leftPeakDb - 4.5f).coerceIn(-30f, 12.6f)
+                    targetR = max(snap.rightRmsDb, snap.rightPeakDb - 4.5f).coerceIn(-30f, 12.6f)
+                } else {
+                    targetL = -30f
+                    targetR = -30f
+                }
+                displayL = ballisticStep(displayL, targetL, dt)
+                displayR = ballisticStep(displayR, targetR, dt)
                 lastFrameNanos = frameNanos
             }
         }
@@ -129,10 +132,10 @@ fun LedVuMeter(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(Color.Black)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -140,7 +143,7 @@ fun LedVuMeter(
         ) {
             ChannelLetter("L", GREEN_LIT.copy(alpha = 0.85f))
             Spacer(modifier = Modifier.width(6.dp))
-            VuLedRow(level = displayL, modifier = Modifier.weight(1f).height(18.dp))
+            VuLedRow(level = displayL, modifier = Modifier.weight(1f).height(12.dp))
         }
 
         Row(
@@ -154,7 +157,7 @@ fun LedVuMeter(
                         text = label,
                         color = if (index >= VU_RED_START) RED_LIT.copy(alpha = 0.82f) else KuroColors.TextTertiary.copy(alpha = 0.9f),
                         fontSize = 8.sp,
-                        lineHeight = 10.sp,
+                        lineHeight = 9.sp,
                         fontFamily = KuroMono,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
@@ -172,7 +175,7 @@ fun LedVuMeter(
         ) {
             ChannelLetter("R", RED_LIT.copy(alpha = 0.85f))
             Spacer(modifier = Modifier.width(6.dp))
-            VuLedRow(level = displayR, modifier = Modifier.weight(1f).height(18.dp))
+            VuLedRow(level = displayR, modifier = Modifier.weight(1f).height(12.dp))
         }
     }
 }

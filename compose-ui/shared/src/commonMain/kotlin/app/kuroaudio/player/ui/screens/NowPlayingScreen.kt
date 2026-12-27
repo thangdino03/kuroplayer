@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -151,95 +153,95 @@ fun NowPlayingScreen(
     val hasTransliteration = remember(lyrics.lines) {
         lyrics.lines.any { it.transliteration.isNotBlank() && it.transliteration != it.original }
     }
+    var showSourceDialog by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // ---------------- Top bar ----------------
-        BoxWithConstraints(
+        // ---------------- Compact icon-only Top bar ----------------
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .height(42.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val wideBar = maxWidth >= 700.dp
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PillButton(
-                    text = "Thư viện",
-                    icon = KuroIcons.Back,
-                    onClick = onBack,
+            TopChipIcon(
+                icon = KuroIcons.Back,
+                description = "Quay lại thư viện",
+                active = false,
+                accentColor = accentColor,
+                onClick = onBack,
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            if (track != null) {
+                TopChipIcon(
+                    icon = KuroIcons.MusicNote,
+                    description = "Thông tin nguồn nhạc",
+                    active = showSourceDialog,
+                    accentColor = accentColor,
+                    onClick = { showSourceDialog = !showSourceDialog },
                 )
-                Spacer(modifier = Modifier.weight(1f))
-                if (wideBar) {
-                    PillButton(
-                        text = "VU",
-                        icon = KuroIcons.Volume,
-                        selected = vuMeterEnabled,
-                        accent = accentColor,
-                        onClick = onToggleVuMeter,
+            }
+            TopChipIcon(
+                icon = KuroIcons.Volume,
+                description = "Bật/tắt VU Meter",
+                active = vuMeterEnabled,
+                accentColor = accentColor,
+                onClick = onToggleVuMeter,
+            )
+            TopChipIcon(
+                icon = KuroIcons.Eq,
+                description = "Bộ chỉnh EQ",
+                active = false,
+                accentColor = accentColor,
+                onClick = onOpenEq,
+            )
+            TopChipIcon(
+                icon = KuroIcons.Settings,
+                description = "Cài đặt",
+                active = false,
+                accentColor = accentColor,
+                onClick = onOpenSettings,
+            )
+            TopChipIcon(
+                icon = if (isFullscreen) KuroIcons.FullscreenExit else KuroIcons.Fullscreen,
+                description = if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình",
+                active = isFullscreen,
+                accentColor = accentColor,
+                onClick = onToggleFullscreen,
+            )
+        }
+
+        if (showSourceDialog && track != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(KuroColors.SurfaceElevated)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Nguồn nhạc: ${track.format} • ${formatSpecsLine(track)}",
+                        color = KuroColors.TextPrimary,
+                        fontSize = 11.sp,
+                        fontFamily = KuroMono,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                    PillButton(
-                        text = "EQ",
-                        icon = KuroIcons.Eq,
-                        selected = false,
-                        accent = accentColor,
-                        onClick = onOpenEq,
+                    Text(
+                        text = "Decoder: ${state.decoderBackend} • ${track.channels}ch • ${track.qualityTier.label}",
+                        color = KuroColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = KuroMono,
                     )
-                    PillButton(
-                        text = "Danh sách phát",
-                        icon = KuroIcons.Queue,
-                        selected = showQueueTab,
-                        accent = accentColor,
-                        onClick = onOpenQueueTab,
-                    )
-                    PillButton(
-                        text = "Cài đặt",
-                        icon = KuroIcons.Settings,
-                        accent = accentColor,
-                        onClick = onOpenSettings,
-                    )
-                    PillButton(
-                        text = if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình",
-                        icon = if (isFullscreen) KuroIcons.FullscreenExit else KuroIcons.Fullscreen,
-                        accent = accentColor,
-                        onClick = onToggleFullscreen,
-                    )
-                } else {
-                    TopChipIcon(
-                        icon = KuroIcons.Volume,
-                        description = "Bật/tắt VU Meter",
-                        active = vuMeterEnabled,
-                        accentColor = accentColor,
-                        onClick = onToggleVuMeter,
-                    )
-                    TopChipIcon(
-                        icon = KuroIcons.Eq,
-                        description = "Bộ chỉnh EQ",
-                        active = false,
-                        accentColor = accentColor,
-                        onClick = onOpenEq,
-                    )
-                    TopChipIcon(
-                        icon = KuroIcons.Queue,
-                        description = "Hàng đợi",
-                        active = showQueueTab,
-                        accentColor = accentColor,
-                        onClick = onOpenQueueTab,
-                    )
-                    TopChipIcon(
-                        icon = KuroIcons.Settings,
-                        description = "Cài đặt",
-                        active = false,
-                        accentColor = accentColor,
-                        onClick = onOpenSettings,
-                    )
-                    TopChipIcon(
-                        icon = if (isFullscreen) KuroIcons.FullscreenExit else KuroIcons.Fullscreen,
-                        description = "Toàn màn hình",
-                        active = isFullscreen,
-                        accentColor = accentColor,
-                        onClick = onToggleFullscreen,
+                    Text(
+                        text = track.path,
+                        color = KuroColors.TextTertiary,
+                        fontSize = 10.sp,
+                        fontFamily = KuroMono,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -359,6 +361,7 @@ private fun TopChipIcon(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayerLeftPane(
     state: PlaybackSnapshot,
@@ -379,67 +382,72 @@ private fun PlayerLeftPane(
     onCycleRepeat: () -> Unit,
     onSetExclusive: (Boolean) -> Unit,
 ) {
-    // Cột trái: cover art + info/action controls (không cuộn)
+    // Cột trái: cover art vuông 1:1 + info/badges + controls + VU (gọn, không cuộn)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        // ---------------- Cover art ----------------
-        // weight(1f, fill = true) -> tự co nhường chỗ cho mọi thứ bên dưới;
-        // không dùng verticalScroll, các phần dưới là fixed height.
-        BoxWithConstraints(
+        // ---------------- Cover art (1:1 square, centered) ----------------
+        Box(
             modifier = Modifier
                 .weight(1f, fill = true)
-                .fillMaxWidth()
-                .widthIn(min = 140.dp, max = 340.dp),
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center,
         ) {
-            if (coverBitmap != null) {
-                Image(
-                    bitmap = coverBitmap,
-                    contentDescription = track?.title ?: "Ảnh bìa",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    accentColor.copy(alpha = 0.30f),
-                                    KuroColors.SurfaceElevated,
-                                    KuroColors.Surface,
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .aspectRatio(1f)
+                    .widthIn(min = 120.dp, max = 320.dp)
+                    .clip(RoundedCornerShape(16.dp)),
+            ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = track?.title ?: "Ảnh bìa",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        accentColor.copy(alpha = 0.30f),
+                                        KuroColors.SurfaceElevated,
+                                        KuroColors.Surface,
+                                    ),
                                 ),
                             ),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = KuroIcons.MusicNote,
-                        contentDescription = null,
-                        tint = accentColor.copy(alpha = 0.75f),
-                        modifier = Modifier.size(72.dp),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = KuroIcons.MusicNote,
+                            contentDescription = null,
+                            tint = accentColor.copy(alpha = 0.75f),
+                            modifier = Modifier.size(64.dp),
+                        )
+                    }
                 }
             }
         }
 
         // ---------------- Title / Artist / Album ----------------
-        // Các phần này KHÔNG có weight, là fixed height, không bị đẩy khuất.
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = track?.title ?: "Chưa phát bài nào",
                 color = KuroColors.TextPrimary,
-                fontSize = 21.sp,
-                lineHeight = 27.sp,
+                fontSize = 19.sp,
+                lineHeight = 24.sp,
                 fontFamily = KuroSans,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
@@ -455,7 +463,7 @@ private fun PlayerLeftPane(
                     "Chọn một bài hát trong thư viện"
                 },
                 color = KuroColors.TextSecondary,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontFamily = KuroSans,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -464,46 +472,16 @@ private fun PlayerLeftPane(
             )
         }
 
-        // ---------------- Badges ----------------
+        // ---------------- Badges + Shared/Exclusive (1 compact FlowRow) ----------------
         if (track != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 QualityBadge(tier = track.qualityTier)
                 SpecBadge(text = formatSpecsLine(track))
                 BitPerfectBadge(level = state.bitPerfectLevel)
-            }
-
-            // ---------------- Signal path + Shared/Exclusive ----------------
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(50))
-                        .background(KuroColors.Surface.copy(alpha = 0.86f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    PillDot(color = accentColor, size = 6.dp)
-                    Text(
-                        text = state.signalPath,
-                        color = KuroColors.TextSecondary,
-                        fontSize = 10.sp,
-                        fontFamily = KuroMono,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
                 SegmentedControl(
                     options = listOf("Shared", "Exclusive"),
                     selectedIndex = if (exclusive) 1 else 0,
@@ -1166,14 +1144,9 @@ private fun LyricLineRow(
     onClick: () -> Unit,
     lyricsFontScale: Float = 1.0f,
 ) {
-    val scale by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0.85f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-        label = "lyricScale",
-    )
     val alpha by animateFloatAsState(
         targetValue = if (isActive) 1f else 0.46f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "lyricAlpha",
     )
 
@@ -1188,23 +1161,22 @@ private fun LyricLineRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 4.dp)
             .graphicsLayer {
-                scaleX = scale * lyricsFontScale
-                scaleY = scale * lyricsFontScale
-                transformOrigin = TransformOrigin(0f, 0.5f)
                 this.alpha = alpha
             }
             .clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         if (showOriginalLine && original.isNotEmpty()) {
             Text(
                 text = original,
                 color = if (isActive) Color.White else KuroColors.TextPrimary,
-                fontSize = (if (isActive) 27.sp else 19.sp) * lyricsFontScale,
-                lineHeight = (if (isActive) 35.sp else 26.sp) * lyricsFontScale,
+                fontSize = (if (isActive) 22.sp else 17.sp) * lyricsFontScale,
+                lineHeight = (if (isActive) 29.sp else 23.sp) * lyricsFontScale,
                 fontFamily = KuroSans,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                softWrap = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1212,10 +1184,11 @@ private fun LyricLineRow(
             Text(
                 text = translit,
                 color = if (isActive) KuroColors.TextSecondary else KuroColors.TextTertiary,
-                fontSize = (if (isActive) 14.sp else 12.sp) * lyricsFontScale,
-                lineHeight = (if (isActive) 20.sp else 17.sp) * lyricsFontScale,
+                fontSize = (if (isActive) 13.sp else 11.sp) * lyricsFontScale,
+                lineHeight = (if (isActive) 18.sp else 15.sp) * lyricsFontScale,
                 fontFamily = KuroSans,
                 fontWeight = FontWeight.Normal,
+                softWrap = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1223,10 +1196,11 @@ private fun LyricLineRow(
             Text(
                 text = translation,
                 color = if (isActive) KuroColors.TextPrimary.copy(alpha = 0.88f) else KuroColors.TextSecondary,
-                fontSize = (if (isActive) 16.sp else 13.sp) * lyricsFontScale,
-                lineHeight = (if (isActive) 22.sp else 18.sp) * lyricsFontScale,
+                fontSize = (if (isActive) 15.sp else 12.sp) * lyricsFontScale,
+                lineHeight = (if (isActive) 20.sp else 17.sp) * lyricsFontScale,
                 fontFamily = KuroSans,
                 fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                softWrap = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
