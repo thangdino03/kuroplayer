@@ -873,16 +873,30 @@ private fun RightPanel(
                             onClick = onToggleTranslation,
                         )
                     }
+                    // Font size controls: A- | 100% | A+
+                    PillButton(
+                        text = "A-",
+                        accent = accentColor,
+                        modifier = Modifier.padding(2.dp),
+                        onClick = onDecreaseLyricsFontScale,
+                        enabled = lyricsFontScale > 0.75f,
+                    )
+                    PillButton(
+                        text = "${(lyricsFontScale * 100).toInt()}%",
+                        accent = accentColor,
+                        modifier = Modifier.padding(2.dp),
+                        onClick = { onSetLyricsFontScale(1.0f) },
+                    )
+                    PillButton(
+                        text = "A+",
+                        accent = accentColor,
+                        modifier = Modifier.padding(2.dp),
+                        onClick = onIncreaseLyricsFontScale,
+                        enabled = lyricsFontScale < 1.6f,
+                    )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+                if (showLyricsOffsetControls) {
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
@@ -890,81 +904,25 @@ private fun RightPanel(
                             .padding(2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LyricTierPill(
-                            label = "Gốc",
-                            selected = showOriginal,
-                            enabled = true,
+                        OffsetPillButton(
+                            label = "-0.1s",
                             accentColor = accentColor,
-                            onClick = onToggleOriginal,
+                            onClick = { onAdjustLyricsOffset(-100L) },
                         )
-                        LyricTierPill(
-                            label = "Phiên âm",
-                            selected = showTransliteration && hasTransliteration,
-                            enabled = hasTransliteration,
+                        Text(
+                            text = formatOffsetLabel(lyrics.offsetMs),
+                            color = KuroColors.TextPrimary,
+                            fontSize = 11.sp,
+                            fontFamily = KuroMono,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                        )
+                        OffsetPillButton(
+                            label = "+0.1s",
                             accentColor = accentColor,
-                            onClick = onToggleTransliteration,
+                            onClick = { onAdjustLyricsOffset(100L) },
                         )
-                        if (canShowTranslation) {
-                            LyricTierPill(
-                                label = "Dịch",
-                                selected = showTranslation && translationAvailable,
-                                enabled = !isTranslatingLyrics,
-                                loading = isTranslatingLyrics,
-                                accentColor = accentColor,
-                                onClick = onToggleTranslation,
-                            )
-                        }
-                        // Font size controls: A- | 100% | A+
-                        PillButton(
-                            text = "A-",
-                            accent = accentColor,
-                            modifier = Modifier.padding(2.dp),
-                            onClick = onDecreaseLyricsFontScale,
-                            enabled = lyricsFontScale > 0.75f,
-                        )
-                        PillButton(
-                            text = "${(lyricsFontScale * 100).toInt()}%",
-                            accent = accentColor,
-                            modifier = Modifier.padding(2.dp),
-                            onClick = { onSetLyricsFontScale(1.0f) },
-                        )
-                        PillButton(
-                            text = "A+",
-                            accent = accentColor,
-                            modifier = Modifier.padding(2.dp),
-                            onClick = onIncreaseLyricsFontScale,
-                            enabled = lyricsFontScale < 1.6f,
-                        )
-                    }
-
-                    if (showLyricsOffsetControls) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(KuroColors.Background.copy(alpha = 0.55f))
-                                .padding(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OffsetPillButton(
-                                label = "-0.1s",
-                                accentColor = accentColor,
-                                onClick = { onAdjustLyricsOffset(-100L) },
-                            )
-                            Text(
-                                text = formatOffsetLabel(lyrics.offsetMs),
-                                color = KuroColors.TextPrimary,
-                                fontSize = 11.sp,
-                                fontFamily = KuroMono,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                            )
-                            OffsetPillButton(
-                                label = "+0.1s",
-                                accentColor = accentColor,
-                                onClick = { onAdjustLyricsOffset(100L) },
-                            )
-                        }
                     }
                 }
             }
