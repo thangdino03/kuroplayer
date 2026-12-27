@@ -429,6 +429,9 @@ mod imp {
 
         pub fn supports_dop(&self) -> bool {
             self.is_exclusive
+                && self.channels == 2
+                && self.bit_depth >= 24
+                && self.sample_rate_hz >= 176_400
                 && matches!(
                     self.render_format,
                     RenderFormat::Pcm24In32 | RenderFormat::Pcm24Packed

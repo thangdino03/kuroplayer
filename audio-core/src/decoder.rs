@@ -734,11 +734,14 @@ impl DsdDecoder {
             for c in 0..ch {
                 let b0 = self.channels_buf[c][f * 2];
                 let b1 = self.channels_buf[c][f * 2 + 1];
-                // Payload bit 0 is the earliest DSD sample in the stream.
+                // DoP v1.1: bits [15:0] hold 16 DSD bits MSB-first in time order
+                // (earliest bit at bit 15, latest at bit 0).
+                // DSF is stored LSB-first on disk -> reverse each byte.
+                // DFF is stored MSB-first on disk -> keep as-is.
                 let payload: u16 = if msb_first {
-                    (reverse_bits_u8(b1) as u16) << 8 | (reverse_bits_u8(b0) as u16)
+                    ((b0 as u16) << 8) | (b1 as u16)
                 } else {
-                    u16::from_le_bytes([b0, b1])
+                    ((reverse_bits_u8(b0) as u16) << 8) | (reverse_bits_u8(b1) as u16)
                 };
                 let word = (marker << 16) | payload as i32;
                 words.push(word);
