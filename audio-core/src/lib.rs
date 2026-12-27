@@ -242,30 +242,17 @@ impl LockFreeVuMeter {
         let rms_l = (sum_sq_l * inv_n).sqrt() as f32;
         let rms_r = (sum_sq_r * inv_n).sqrt() as f32;
 
-        // Ballistic: fast attack (~10ms), smooth exponential decay (~500ms from +12 to -20 dB)
-        let target_l = linear_to_vu_db(peak_l).max(-20.0);
-        let target_r = linear_to_vu_db(peak_r).max(-20.0);
-        let prev_l = f32::from_bits(self.left_peak_db.load(Ordering::Relaxed)).max(-20.0);
-        let prev_r = f32::from_bits(self.right_peak_db.load(Ordering::Relaxed)).max(-20.0);
-        let smooth_l = if target_l >= prev_l {
-            prev_l + (target_l - prev_l) * 0.65
-        } else {
-            prev_l + (target_l - prev_l) * 0.08
-        };
-        let smooth_r = if target_r >= prev_r {
-            prev_r + (target_r - prev_r) * 0.65
-        } else {
-            prev_r + (target_r - prev_r) * 0.08
-        };
+        // Instant peak/RMS without Rust-side smoothing so Kotlin's VSync ballistics
+        // (instant attack, 60 dB/s release) react sharply to every transient.
+        let peak_l_db = linear_to_vu_db(peak_l).clamp(-30.0, 12.0);
+        let peak_r_db = linear_to_vu_db(peak_r).clamp(-30.0, 12.0);
+        let rms_l_db = linear_to_vu_db(rms_l).clamp(-30.0, 12.0);
+        let rms_r_db = linear_to_vu_db(rms_r).clamp(-30.0, 12.0);
 
-        self.left_rms_db
-            .store(linear_to_vu_db(rms_l).max(-20.0).to_bits(), Ordering::Relaxed);
-        self.right_rms_db
-            .store(linear_to_vu_db(rms_r).max(-20.0).to_bits(), Ordering::Relaxed);
-        self.left_peak_db
-            .store(smooth_l.to_bits(), Ordering::Relaxed);
-        self.right_peak_db
-            .store(smooth_r.to_bits(), Ordering::Relaxed);
+        self.left_rms_db.store(rms_l_db.to_bits(), Ordering::Relaxed);
+        self.right_rms_db.store(rms_r_db.to_bits(), Ordering::Relaxed);
+        self.left_peak_db.store(peak_l_db.to_bits(), Ordering::Relaxed);
+        self.right_peak_db.store(peak_r_db.to_bits(), Ordering::Relaxed);
     }
 
     pub fn snapshot(&self) -> VuLevels {

@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -34,7 +35,6 @@ import app.kuroaudio.player.bridge.KuroEngine
 import app.kuroaudio.player.bridge.VuSnapshot
 import app.kuroaudio.player.ui.theme.KuroMono
 import kotlinx.coroutines.isActive
-import kotlin.math.exp
 import kotlin.math.max
 
 private val VU_LABELS = listOf(
@@ -48,27 +48,42 @@ private val VU_THRESHOLDS = floatArrayOf(
 
 private const val VU_LED_COUNT = 13
 private const val VU_RED_START = 9
+private const val VU_FLOOR_DB = -30f
+private const val VU_RELEASE_DB_PER_SEC = 60f
+
 private val VU_LABEL_COL_WIDTH = 14.dp
 private val VU_LABEL_GAP = 4.dp
 private val VU_CELL_GAP = 2.5.dp
 
-private val GREEN_LIT = Color(0xFF00E54F)
-private val GREEN_DIM = Color(0xFF003B14)
+private val GREEN_LIT = Color(0xFF00F048)
+private val GREEN_DIM = Color(0xFF03210D)
 private val RED_LIT = Color(0xFFFF0000)
-private val RED_DIM = Color(0xFF6E0000)
+private val RED_DIM = Color(0xFF300300)
 private val MINT_LABEL = Color(0xFF5CE6A8)
 
-/** Instant attack (zero latency), crisp exponential decay tau ~180 ms. */
+/** Instant attack, crisp linear release at 60 dB/s (drops +6 -> -6 dB in ~200 ms). */
 private fun ballisticStep(current: Float, target: Float, dtSeconds: Float): Float {
     if (target >= current) return target
     val dt = dtSeconds.coerceIn(0f, 0.1f)
-    val factor = 1f - exp(-dt / 0.180f)
-    return current + (target - current) * factor
+    return max(target, current - VU_RELEASE_DB_PER_SEC * dt)
+}
+
+/** Continuous brightness [0f..1f] for LED column `i` based on `level` in dB. */
+private fun cellColor(level: Float, index: Int): Color {
+    val prev = if (index == 0) VU_FLOOR_DB else VU_THRESHOLDS[index - 1]
+    val span = (VU_THRESHOLDS[index] - prev).coerceAtLeast(0.01f)
+    val intensity = ((level - prev) / span).coerceIn(0f, 1f)
+    val isRed = index >= VU_RED_START
+    return lerp(
+        start = if (isRed) RED_DIM else GREEN_DIM,
+        stop = if (isRed) RED_LIT else GREEN_LIT,
+        fraction = intensity,
+    )
 }
 
 /**
- * Classic stereo LED VU meter on `#000000` with aligned top/bottom hairline borders sharing
- * the exact horizontal coordinate system of the label column (`L`/`R`) and 13 square LED cells.
+ * Classic stereo LED VU meter on `#000000` with instant attack, crisp 60 dB/s release,
+ * continuous per-cell intensity gradient, and aligned top/bottom hairline borders.
  */
 @Composable
 fun LedVuMeter(
@@ -78,8 +93,8 @@ fun LedVuMeter(
 ) {
     val latest = rememberUpdatedState(levels)
     val latestActive = rememberUpdatedState(active)
-    var displayL by remember { mutableStateOf(-24f) }
-    var displayR by remember { mutableStateOf(-24f) }
+    var displayL by remember { mutableStateOf(VU_FLOOR_DB) }
+    var displayR by remember { mutableStateOf(VU_FLOOR_DB) }
 
     LaunchedEffect(active) {
         var lastFrameNanos = 0L
@@ -95,15 +110,8 @@ fun LedVuMeter(
                 } else {
                     latest.value
                 }
-                val targetL: Float
-                val targetR: Float
-                if (latestActive.value) {
-                    targetL = max(snap.leftRmsDb, snap.leftPeakDb - 4.5f).coerceIn(-30f, 12f)
-                    targetR = max(snap.rightRmsDb, snap.rightPeakDb - 4.5f).coerceIn(-30f, 12f)
-                } else {
-                    targetL = -30f
-                    targetR = -30f
-                }
+                val targetL = if (latestActive.value) snap.leftPeakDb.coerceIn(VU_FLOOR_DB, 12f) else VU_FLOOR_DB
+                val targetR = if (latestActive.value) snap.rightPeakDb.coerceIn(VU_FLOOR_DB, 12f) else VU_FLOOR_DB
                 displayL = ballisticStep(displayL, targetL, dt)
                 displayR = ballisticStep(displayR, targetR, dt)
                 lastFrameNanos = frameNanos
@@ -119,10 +127,8 @@ fun LedVuMeter(
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        // Top hairline border aligned from left edge of 'L' to right edge of '+12'
         VuBorderBar(level = displayL, modifier = Modifier.fillMaxWidth().height(2.dp))
 
-        // Channel L row
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -132,7 +138,6 @@ fun LedVuMeter(
             VuLedRow(level = displayL, modifier = Modifier.weight(1f).height(12.dp))
         }
 
-        // Scale labels row aligned strictly with the 13 LED cells
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -159,7 +164,6 @@ fun LedVuMeter(
             }
         }
 
-        // Channel R row
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -169,7 +173,6 @@ fun LedVuMeter(
             VuLedRow(level = displayR, modifier = Modifier.weight(1f).height(12.dp))
         }
 
-        // Bottom hairline border aligned from left edge of 'R' to right edge of '+12'
         VuBorderBar(level = displayR, modifier = Modifier.fillMaxWidth().height(2.dp))
     }
 }
@@ -188,10 +191,6 @@ private fun ChannelLetter(text: String) {
     )
 }
 
-/**
- * Contiguous hairline border split at the exact midpoints of the gaps between adjacent LED cells.
- * Segment 0 covers the label column (`L`/`R`) + cell `dB` and follows cell `dB`'s lit state.
- */
 @Composable
 private fun VuBorderBar(level: Float, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
@@ -202,27 +201,14 @@ private fun VuBorderBar(level: Float, modifier: Modifier = Modifier) {
         val cellW = ((ledAreaW - gapPx * (VU_LED_COUNT - 1)) / VU_LED_COUNT).coerceAtLeast(1f)
 
         for (i in 0 until VU_LED_COUNT) {
-            val isRed = i >= VU_RED_START
-            val isLit = level >= VU_THRESHOLDS[i]
-            val color = when {
-                isRed && isLit -> RED_LIT
-                isRed -> RED_DIM
-                isLit -> GREEN_LIT
-                else -> GREEN_DIM
-            }
-
-            val startX = if (i == 0) {
-                0f
-            } else {
-                labelOffsetPx + i * (cellW + gapPx) - halfGapPx
-            }
+            val startX = if (i == 0) 0f else labelOffsetPx + i * (cellW + gapPx) - halfGapPx
             val endX = if (i == VU_LED_COUNT - 1) {
                 labelOffsetPx + ledAreaW
             } else {
                 labelOffsetPx + i * (cellW + gapPx) + cellW + halfGapPx
             }
             drawRect(
-                color = color,
+                color = cellColor(level, i),
                 topLeft = Offset(startX, 0f),
                 size = Size((endX - startX).coerceAtLeast(0f), size.height),
             )
@@ -238,17 +224,9 @@ private fun VuLedRow(level: Float, modifier: Modifier = Modifier) {
         val cellH = size.height
 
         for (i in 0 until VU_LED_COUNT) {
-            val isRed = i >= VU_RED_START
-            val isLit = level >= VU_THRESHOLDS[i]
-            val color = when {
-                isRed && isLit -> RED_LIT
-                isRed -> RED_DIM
-                isLit -> GREEN_LIT
-                else -> GREEN_DIM
-            }
             val x = i * (cellW + gapPx)
             drawRect(
-                color = color,
+                color = cellColor(level, i),
                 topLeft = Offset(x, 0f),
                 size = Size(cellW, cellH),
             )
