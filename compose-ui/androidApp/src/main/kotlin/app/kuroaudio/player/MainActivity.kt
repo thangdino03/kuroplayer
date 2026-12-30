@@ -8,11 +8,18 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -67,10 +74,26 @@ class MainActivity : ComponentActivity() {
         KuroWindowBridge.setFullscreen = { enabled ->
             runOnUiThread { applyImmersive(enabled) }
         }
+        KuroWindowBridge.setKeepScreenOn = { keepOn ->
+            runOnUiThread {
+                if (keepOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
 
         val dbPath = File(filesDir, "kuroaudio_library.db").absolutePath
         setContent {
-            KuroApp(dbPath = dbPath)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ComposeColor(0xFF0E0E10))
+                    .navigationBarsPadding(),
+            ) {
+                KuroApp(dbPath = dbPath)
+            }
         }
     }
 
@@ -109,6 +132,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         KuroWindowBridge.setFullscreen = null
+        KuroWindowBridge.setKeepScreenOn = null
         KuroWindowBridge.pickFolder = { callback -> callback(null) }
         usbDacManager?.stop()
         mediaSession?.release()

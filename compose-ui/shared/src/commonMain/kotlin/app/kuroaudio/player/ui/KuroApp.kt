@@ -87,6 +87,12 @@ fun KuroApp(
         runCatching { rootFocus.requestFocus() }
     }
 
+    LaunchedEffect(vm.showNowPlaying, vm.showQueueTab, vm.keepScreenOnLyrics) {
+        KuroWindowBridge.setKeepScreenOn?.invoke(
+            vm.keepScreenOnLyrics && vm.showNowPlaying && !vm.showQueueTab,
+        )
+    }
+
     KuroTheme(accentColor = vm.accentColor) {
         Box(
             modifier = Modifier
@@ -309,6 +315,7 @@ fun KuroApp(
                     lyricsTargetLang = vm.lyricsTargetLang,
                     autoFetchLyrics = vm.autoFetchLyrics,
                     showLyricsOffsetControls = vm.showLyricsOffsetControls,
+                    keepScreenOnLyrics = vm.keepScreenOnLyrics,
                     vuMeterEnabled = vm.vuMeterEnabled,
                     blurredBackground = vm.blurredBackground,
                     startFullscreen = vm.startFullscreen,
@@ -327,6 +334,7 @@ fun KuroApp(
                     onSetTargetLang = vm::setLyricsTargetLang,
                     onSetAutoFetchLyrics = vm::setAutoFetchLyrics,
                     onSetShowLyricsOffsetControls = vm::setShowLyricsOffsetControls,
+                    onSetKeepScreenOnLyrics = vm::setKeepScreenOnLyrics,
                     onClearLyricsCache = vm::clearLyricsCache,
                     onOpenEq = vm::openEq,
                     onSetEqEnabled = vm::setEqEnabled,

@@ -13,6 +13,7 @@ object KuroWindowBridge {
     var close: (() -> Unit)? = null
     var dragBy: ((Float, Float) -> Unit)? = null
     var setFullscreen: ((Boolean) -> Unit)? = null
+    var setKeepScreenOn: ((Boolean) -> Unit)? = null
     var applyCustomControls: ((Boolean) -> Unit)? = null
     var pickFolder: ((String?) -> Unit) -> Unit = { callback -> callback(null) }
 }

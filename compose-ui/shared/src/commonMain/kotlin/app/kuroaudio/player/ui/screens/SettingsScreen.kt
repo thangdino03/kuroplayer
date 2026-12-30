@@ -80,6 +80,7 @@ fun SettingsScreen(
     lyricsTargetLang: String,
     autoFetchLyrics: Boolean,
     showLyricsOffsetControls: Boolean,
+    keepScreenOnLyrics: Boolean,
     vuMeterEnabled: Boolean,
     blurredBackground: Boolean,
     startFullscreen: Boolean,
@@ -98,6 +99,7 @@ fun SettingsScreen(
     onSetTargetLang: (String) -> Unit,
     onSetAutoFetchLyrics: (Boolean) -> Unit,
     onSetShowLyricsOffsetControls: (Boolean) -> Unit,
+    onSetKeepScreenOnLyrics: (Boolean) -> Unit,
     onClearLyricsCache: () -> Unit,
     onOpenEq: () -> Unit,
     onSetEqEnabled: (Boolean) -> Unit,
@@ -401,6 +403,16 @@ fun SettingsScreen(
                             KuroSwitch(
                                 checked = showLyricsOffsetControls,
                                 onCheckedChange = onSetShowLyricsOffsetControls,
+                                accent = accentColor,
+                            )
+                        }
+                        SettingRow(
+                            title = "Giữ màn hình bật khi xem lời",
+                            subtitle = "Không tắt màn hình khi đang mở tab Lời bài hát trên Now Playing.",
+                        ) {
+                            KuroSwitch(
+                                checked = keepScreenOnLyrics,
+                                onCheckedChange = onSetKeepScreenOnLyrics,
                                 accent = accentColor,
                             )
                         }

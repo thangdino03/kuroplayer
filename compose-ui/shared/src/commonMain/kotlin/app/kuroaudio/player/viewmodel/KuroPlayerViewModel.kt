@@ -173,6 +173,8 @@ class KuroPlayerViewModel(
     val autoFetchLyrics: Boolean get() = _autoFetchLyrics
     private var _showLyricsOffsetControls by mutableStateOf(false)
     val showLyricsOffsetControls: Boolean get() = _showLyricsOffsetControls
+    private var _keepScreenOnLyrics by mutableStateOf(true)
+    val keepScreenOnLyrics: Boolean get() = _keepScreenOnLyrics
     private var _lyricsTargetLang by mutableStateOf(systemLanguageCode())
     val lyricsTargetLang: String get() = _lyricsTargetLang
     var shuffleEnabled by mutableStateOf(false)
@@ -242,6 +244,7 @@ class KuroPlayerViewModel(
         _lyricsTargetLang = KuroEngine.getSetting(KEY_TARGET_LANG, systemLanguageCode()) ?: systemLanguageCode()
         _autoFetchLyrics = KuroEngine.getSetting(KEY_AUTO_LYRICS, "true") != "false"
         _showLyricsOffsetControls = KuroEngine.getSetting("show_lyrics_offset_controls", "false") == "true"
+        _keepScreenOnLyrics = KuroEngine.getSetting("keep_screen_on_lyrics", "true") != "false"
         _vuMeterEnabled = KuroEngine.getSetting(KEY_VU, "true") != "false"
         _blurredBackground = KuroEngine.getSetting(KEY_BLUR, "true") != "false"
         _startFullscreen = KuroEngine.getSetting(KEY_FULLSCREEN, "false") == "true"
@@ -704,6 +707,11 @@ class KuroPlayerViewModel(
     fun setShowLyricsOffsetControls(enabled: Boolean) {
         _showLyricsOffsetControls = enabled
         putSetting("show_lyrics_offset_controls", enabled.toString())
+    }
+
+    fun setKeepScreenOnLyrics(enabled: Boolean) {
+        _keepScreenOnLyrics = enabled
+        putSetting("keep_screen_on_lyrics", enabled.toString())
     }
 
     fun setAutoFetchLyrics(enabled: Boolean) {

@@ -630,6 +630,8 @@ private fun DesktopPlayerLeftPane(
                 active = isPlaying,
                 modifier = Modifier.fillMaxWidth(),
             )
+        } else {
+            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }
@@ -752,6 +754,8 @@ private fun MobileBottomDeck(
                 active = isPlaying,
                 modifier = Modifier.fillMaxWidth(),
             )
+        } else {
+            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }
