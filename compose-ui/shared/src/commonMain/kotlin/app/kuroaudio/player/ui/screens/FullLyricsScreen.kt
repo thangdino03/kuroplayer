@@ -180,18 +180,6 @@ fun FullLyricsScreen(
                         enabled = lyricsFontScale > 0.75f,
                         onClick = onDecreaseLyricsFontScale,
                     )
-                    Text(
-                        text = "${(lyricsFontScale * 100).toInt()}%",
-                        color = KuroColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontFamily = KuroMono,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { onSetLyricsFontScale(1.0f) }
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                    )
                     LyricsTextAction(
                         label = "A+",
                         enabled = lyricsFontScale < 1.6f,

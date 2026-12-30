@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -35,6 +36,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.PlainTooltip
@@ -159,26 +162,32 @@ fun NowPlayingScreen(
     val latestPosition = rememberUpdatedState(state.positionMs)
     val positionProvider: () -> Long = remember { { latestPosition.value } }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        PlayerTopBar(
-            vuMeterEnabled = vuMeterEnabled,
-            isFullscreen = isFullscreen,
-            accentColor = accentColor,
-            onBack = onBack,
-            onToggleVuMeter = onToggleVuMeter,
-            onOpenEq = onOpenEq,
-            onOpenSettings = onOpenSettings,
-            onToggleFullscreen = onToggleFullscreen,
-        )
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isNarrowTop = maxWidth < 600.dp
+        val wideLayout = maxWidth >= 720.dp && maxHeight >= 440.dp
+        val compactLandscape = !wideLayout && maxWidth >= 600.dp && maxWidth > maxHeight
+        val compactFixedPortrait = !wideLayout && !compactLandscape && maxHeight >= 580.dp
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-        ) {
-            val wideLayout = maxWidth >= 720.dp && maxHeight >= 440.dp
-            val compactLandscape = !wideLayout && maxWidth >= 600.dp && maxWidth > maxHeight
-            val compactFixedPortrait = !wideLayout && !compactLandscape && maxHeight >= 580.dp
+        Column(modifier = Modifier.fillMaxSize()) {
+            PlayerTopBar(
+                track = track,
+                coverBitmap = coverBitmap,
+                compactHeader = isNarrowTop && compactFixedPortrait,
+                vuMeterEnabled = vuMeterEnabled,
+                isFullscreen = isFullscreen,
+                accentColor = accentColor,
+                onBack = onBack,
+                onToggleVuMeter = onToggleVuMeter,
+                onOpenEq = onOpenEq,
+                onOpenSettings = onOpenSettings,
+                onToggleFullscreen = onToggleFullscreen,
+            )
+
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            ) {
 
             val rightPanel: @Composable (Modifier, Boolean, Boolean) -> Unit = { panelModifier, compact, alignEnd ->
                 RightPanel(
@@ -316,12 +325,6 @@ fun NowPlayingScreen(
 
                 compactFixedPortrait -> {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        CompactTrackHeader(
-                            track = track,
-                            coverBitmap = coverBitmap,
-                            accentColor = accentColor,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
-                        )
                         rightPanel(
                             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
                             true,
@@ -391,9 +394,13 @@ fun NowPlayingScreen(
         }
     }
 }
+}
 
 @Composable
 private fun PlayerTopBar(
+    track: TrackModel?,
+    coverBitmap: ImageBitmap?,
+    compactHeader: Boolean,
     vuMeterEnabled: Boolean,
     isFullscreen: Boolean,
     accentColor: Color,
@@ -406,10 +413,11 @@ private fun PlayerTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .then(if (compactHeader) Modifier.statusBarsPadding() else Modifier)
+            .height(if (compactHeader) 54.dp else 44.dp)
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         TopBarIcon(
             icon = KuroIcons.Back,
@@ -418,35 +426,186 @@ private fun PlayerTopBar(
             accentColor = accentColor,
             onClick = onBack,
         )
-        Spacer(modifier = Modifier.weight(1f))
-        TopBarIcon(
-            icon = KuroIcons.Volume,
-            description = "Bật/tắt VU Meter",
-            active = vuMeterEnabled,
+        if (compactHeader) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(KuroColors.SurfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (coverBitmap != null) {
+                    Image(
+                        bitmap = coverBitmap,
+                        contentDescription = track?.title ?: "Ảnh bìa",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = KuroIcons.MusicNote,
+                        contentDescription = null,
+                        tint = KuroColors.TextTertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = track?.title ?: "Chưa phát bài nào",
+                    color = KuroColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontFamily = KuroSans,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (track != null) {
+                        val artist = track.artist.ifBlank { "Không rõ nghệ sĩ" }
+                        val album = track.album.ifBlank { "Không rõ album" }
+                        "$artist • $album"
+                    } else {
+                        "Chọn một bài hát trong thư viện"
+                    },
+                    color = KuroColors.TextSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = KuroSans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+        }
+        NowPlayingOverflowMenu(
+            vuMeterEnabled = vuMeterEnabled,
+            isFullscreen = isFullscreen,
             accentColor = accentColor,
-            onClick = onToggleVuMeter,
+            onToggleVuMeter = onToggleVuMeter,
+            onOpenEq = onOpenEq,
+            onOpenSettings = onOpenSettings,
+            onToggleFullscreen = onToggleFullscreen,
         )
+    }
+}
+
+@Composable
+private fun NowPlayingOverflowMenu(
+    vuMeterEnabled: Boolean,
+    isFullscreen: Boolean,
+    accentColor: Color,
+    onToggleVuMeter: () -> Unit,
+    onOpenEq: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+) {
+    var showMenu by remember { mutableStateOf(false) }
+    Box {
         TopBarIcon(
-            icon = KuroIcons.Eq,
-            description = "Bộ chỉnh EQ",
-            active = false,
+            icon = KuroIcons.More,
+            description = "Tùy chọn khác",
+            active = showMenu,
             accentColor = accentColor,
-            onClick = onOpenEq,
+            onClick = { showMenu = true },
         )
-        TopBarIcon(
-            icon = KuroIcons.Settings,
-            description = "Cài đặt",
-            active = false,
-            accentColor = accentColor,
-            onClick = onOpenSettings,
-        )
-        TopBarIcon(
-            icon = if (isFullscreen) KuroIcons.FullscreenExit else KuroIcons.Fullscreen,
-            description = if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình",
-            active = isFullscreen,
-            accentColor = accentColor,
-            onClick = onToggleFullscreen,
-        )
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+            modifier = Modifier.background(KuroColors.SurfaceElevated),
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = if (vuMeterEnabled) "Tắt VU Meter" else "Bật VU Meter",
+                        color = if (vuMeterEnabled) accentColor else KuroColors.TextPrimary,
+                        fontFamily = KuroSans,
+                        fontSize = 13.sp,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = KuroIcons.Volume,
+                        contentDescription = null,
+                        tint = if (vuMeterEnabled) accentColor else KuroColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    showMenu = false
+                    onToggleVuMeter()
+                },
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = "Bộ chỉnh EQ",
+                        color = KuroColors.TextPrimary,
+                        fontFamily = KuroSans,
+                        fontSize = 13.sp,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = KuroIcons.Eq,
+                        contentDescription = null,
+                        tint = KuroColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    showMenu = false
+                    onOpenEq()
+                },
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = "Cài đặt",
+                        color = KuroColors.TextPrimary,
+                        fontFamily = KuroSans,
+                        fontSize = 13.sp,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = KuroIcons.Settings,
+                        contentDescription = null,
+                        tint = KuroColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    showMenu = false
+                    onOpenSettings()
+                },
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình",
+                        color = if (isFullscreen) accentColor else KuroColors.TextPrimary,
+                        fontFamily = KuroSans,
+                        fontSize = 13.sp,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (isFullscreen) KuroIcons.FullscreenExit else KuroIcons.Fullscreen,
+                        contentDescription = null,
+                        tint = if (isFullscreen) accentColor else KuroColors.TextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                onClick = {
+                    showMenu = false
+                    onToggleFullscreen()
+                },
+            )
+        }
     }
 }
 
@@ -561,6 +720,7 @@ private fun DesktopPlayerLeftPane(
 
         Column(
             modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
@@ -570,6 +730,7 @@ private fun DesktopPlayerLeftPane(
                 lineHeight = 25.sp,
                 fontFamily = KuroSans,
                 fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
@@ -585,6 +746,7 @@ private fun DesktopPlayerLeftPane(
                 color = KuroColors.TextSecondary,
                 fontSize = 12.sp,
                 fontFamily = KuroSans,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
@@ -598,7 +760,7 @@ private fun DesktopPlayerLeftPane(
                 exclusive = exclusive,
                 accentColor = accentColor,
                 onToggleExclusive = { onSetExclusive(!exclusive) },
-                centered = false,
+                centered = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1272,18 +1434,6 @@ private fun RightPanel(
                         size = 28.dp,
                         iconSize = 15.dp,
                     )
-                    Text(
-                        text = "${(lyricsFontScale * 100).toInt()}%",
-                        color = KuroColors.TextSecondary,
-                        fontSize = 10.sp,
-                        fontFamily = KuroMono,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { onSetLyricsFontScale(1.0f) }
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                    )
                     GlyphToggleButton(
                         icon = KuroIcons.TextIncrease,
                         description = "Tăng cỡ chữ lời",
@@ -1644,7 +1794,7 @@ private fun LyricsList(
     val activeIndex = remember(lines, effectivePos) {
         lines.indexOfLast { it.timestampMs <= effectivePos }
     }
-    val textAlign = if (alignEnd) TextAlign.End else TextAlign.Start
+    val textAlign = if (alignEnd) TextAlign.Center else TextAlign.Start
 
     LaunchedEffect(
         activeIndex,
@@ -1720,6 +1870,7 @@ private fun LyricLineRow(
                 this.alpha = alpha
             }
             .clickable(onClick = onClick),
+        horizontalAlignment = if (textAlign == TextAlign.Center) Alignment.CenterHorizontally else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         if (showOriginalLine && original.isNotEmpty()) {

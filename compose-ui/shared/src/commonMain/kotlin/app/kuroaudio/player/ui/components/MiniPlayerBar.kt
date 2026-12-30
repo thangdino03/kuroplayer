@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,106 +78,114 @@ fun MiniPlayerBar(
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = track != null, onClick = onOpenNowPlaying)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(KuroColors.SurfaceElevated),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (coverBitmap != null) {
-                    Image(
-                        bitmap = coverBitmap,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Icon(
-                        imageVector = KuroIcons.MusicNote,
-                        contentDescription = null,
-                        tint = KuroColors.TextTertiary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = track?.title ?: "Chưa phát bài nào",
-                    color = KuroColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontFamily = KuroSans,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (track != null) {
-                        "${track.artist} • ${formatDuration(state.positionMs)} / ${formatDuration(state.durationMs)}"
-                    } else {
-                        "Chọn một bài hát trong thư viện để bắt đầu"
-                    },
-                    color = KuroColors.TextSecondary,
-                    fontSize = 12.sp,
-                    fontFamily = KuroSans,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (track != null && state.bitPerfectLevel != BitPerfectLevel.NONE) {
-                BitPerfectMiniDot(level = state.bitPerfectLevel)
-            }
-
-            // Transport buttons. Clicks stop propagation to the row click above.
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isNarrow = maxWidth < 600.dp
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = track != null, onClick = onOpenNowPlaying)
+                    .padding(
+                        start = if (isNarrow) 12.dp else 16.dp,
+                        end = if (isNarrow) 10.dp else 16.dp,
+                        top = if (isNarrow) 8.dp else 10.dp,
+                        bottom = if (isNarrow) 10.dp else 10.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 8.dp else 12.dp),
             ) {
-                HoverIconButton(
-                    icon = KuroIcons.Previous,
-                    contentDescription = "Bài trước",
-                    onClick = onPrevious,
-                    size = 36.dp,
-                    iconSize = 18.dp,
-                    tint = KuroColors.TextPrimary,
-                )
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(accentColor)
-                        .clickable(onClick = onTogglePlayPause),
+                        .size(if (isNarrow) 42.dp else 46.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(KuroColors.SurfaceElevated),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) KuroIcons.Pause else KuroIcons.Play,
-                        contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
-                        tint = KuroColors.Background,
-                        modifier = Modifier.size(18.dp),
+                    if (coverBitmap != null) {
+                        Image(
+                            bitmap = coverBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = KuroIcons.MusicNote,
+                            contentDescription = null,
+                            tint = KuroColors.TextTertiary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = track?.title ?: "Chưa phát bài nào",
+                        color = KuroColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontFamily = KuroSans,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (track != null) {
+                            "${track.artist} • ${formatDuration(state.positionMs)} / ${formatDuration(state.durationMs)}"
+                        } else {
+                            "Chọn một bài hát trong thư viện để bắt đầu"
+                        },
+                        color = KuroColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontFamily = KuroSans,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(modifier = Modifier.width(2.dp))
-                HoverIconButton(
-                    icon = KuroIcons.Next,
-                    contentDescription = "Bài kế tiếp",
-                    onClick = onNext,
-                    size = 36.dp,
-                    iconSize = 18.dp,
-                    tint = KuroColors.TextPrimary,
-                )
+
+                if (!isNarrow && track != null && state.bitPerfectLevel != BitPerfectLevel.NONE) {
+                    BitPerfectMiniDot(level = state.bitPerfectLevel)
+                }
+
+                // Transport buttons. Clicks stop propagation to the row click above.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 0.dp else 2.dp),
+                ) {
+                    HoverIconButton(
+                        icon = KuroIcons.Previous,
+                        contentDescription = "Bài trước",
+                        onClick = onPrevious,
+                        size = if (isNarrow) 34.dp else 36.dp,
+                        iconSize = 18.dp,
+                        tint = KuroColors.TextPrimary,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(if (isNarrow) 38.dp else 40.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(accentColor)
+                            .clickable(onClick = onTogglePlayPause),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) KuroIcons.Pause else KuroIcons.Play,
+                            contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
+                            tint = KuroColors.Background,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(if (isNarrow) 0.dp else 2.dp))
+                    HoverIconButton(
+                        icon = KuroIcons.Next,
+                        contentDescription = "Bài kế tiếp",
+                        onClick = onNext,
+                        size = if (isNarrow) 34.dp else 36.dp,
+                        iconSize = 18.dp,
+                        tint = KuroColors.TextPrimary,
+                    )
+                }
             }
         }
     }
