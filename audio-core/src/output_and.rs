@@ -247,7 +247,14 @@ mod imp {
     const AAUDIO_OK: AAudioResult = 0;
     const AAUDIO_FORMAT_PCM_I16: i32 = 1;
     const AAUDIO_FORMAT_PCM_FLOAT: i32 = 2;
-    const AAUDIO_PERFORMANCE_MODE_LOW_LATENCY: i32 = 12;
+    // Normal mixer path. Deliberately NOT LOW_LATENCY (12): with the default
+    // USAGE_MEDIA and no session id, LOW_LATENCY makes AAudio open an
+    // AUDIO_OUTPUT_FLAG_FAST | AUDIO_OUTPUT_FLAG_RAW track, which bypasses
+    // AudioFlinger effects (OEM speaker bass/Dolby/DRC processing) and uses a
+    // different volume curve, so phone-speaker playback sounds thin, bass-less
+    // and slightly quieter than other music players (same issue SDL fixed in
+    // SDL_aaudio.c). NONE keeps the regular mixer so playback matches Poweramp.
+    const AAUDIO_PERFORMANCE_MODE_NONE: i32 = 10;
 
     #[link(name = "aaudio")]
     extern "C" {
@@ -374,7 +381,7 @@ mod imp {
                 );
                 AAudioStreamBuilder_setPerformanceMode(
                     builder,
-                    AAUDIO_PERFORMANCE_MODE_LOW_LATENCY,
+                    AAUDIO_PERFORMANCE_MODE_NONE,
                 );
                 let capacity = match config.buffer_preset.as_str() {
                     "Low" => 2048,
