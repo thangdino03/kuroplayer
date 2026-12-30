@@ -498,6 +498,18 @@ mod imp {
                 } else {
                     None
                 };
+                eprintln!(
+                    "src=PCM/{}/{}/{} align=F32 out={:?}/{}/{}/{}/{} mode={} gain=1.0",
+                    requested_bit_depth,
+                    requested_rate_hz,
+                    requested_channels,
+                    chosen_format,
+                    chosen_bits,
+                    chosen_bits,
+                    chosen_rate,
+                    buffer_frame_count,
+                    if is_exclusive { "Exclusive" } else { "Shared" }
+                );
                 Ok(Self {
                     render_client,
                     audio_client,

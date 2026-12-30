@@ -46,13 +46,13 @@ fun main() {
         val launchPrefs = remember {
             runCatching {
                 KuroEngine.initLibrary(dbPath)
-                if (KuroEngine.getSetting("ui_defaults_v2", "false") != "true") {
+                if (KuroEngine.getSetting("ui_defaults_v3", "false") != "true") {
                     KuroEngine.setSetting("start_fullscreen", "false")
-                    KuroEngine.setSetting("custom_window_controls", "false")
-                    KuroEngine.setSetting("ui_defaults_v2", "true")
+                    KuroEngine.setSetting("custom_window_controls", "true")
+                    KuroEngine.setSetting("ui_defaults_v3", "true")
                 }
                 val customTitleBar = isWindowsPlatform &&
-                    KuroEngine.getSetting("custom_window_controls", "false") == "true"
+                    KuroEngine.getSetting("custom_window_controls", "true") == "true"
                 val fullscreen = KuroEngine.getSetting("start_fullscreen", "false") == "true"
                 Pair(customTitleBar, fullscreen)
             }.getOrDefault(Pair(false, false))

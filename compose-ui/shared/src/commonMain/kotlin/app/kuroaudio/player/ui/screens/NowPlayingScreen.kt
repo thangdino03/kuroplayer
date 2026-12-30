@@ -269,12 +269,28 @@ fun NowPlayingScreen(
 
             when {
                 wideLayout -> {
-                    val leftWidth = (maxWidth * 0.36f).coerceIn(296.dp, 380.dp)
+                    var rightPanelMode by remember(showQueueTab) {
+                        mutableStateOf(if (showQueueTab) RightPanelMode.QUEUE else RightPanelMode.LYRICS)
+                    }
+                    val targetLeftWidth = if (rightPanelMode == RightPanelMode.NONE) {
+                        (maxWidth * 0.56f).coerceIn(380.dp, 540.dp)
+                    } else {
+                        (maxWidth * 0.36f).coerceIn(296.dp, 380.dp)
+                    }
+                    val leftWidth by animateDpAsState(
+                        targetValue = targetLeftWidth,
+                        animationSpec = tween(durationMillis = 220),
+                        label = "nowPlayingLeftWidth",
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(start = 26.dp, end = 30.dp, top = 2.dp, bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(30.dp),
+                        horizontalArrangement = if (rightPanelMode == RightPanelMode.NONE) {
+                            Arrangement.Center
+                        } else {
+                            Arrangement.spacedBy(30.dp)
+                        },
                     ) {
                         DesktopPlayerLeftPane(
                             modifier = Modifier.width(leftWidth).fillMaxHeight(),
@@ -297,8 +313,33 @@ fun NowPlayingScreen(
                             onToggleShuffle = onToggleShuffle,
                             onCycleRepeat = onCycleRepeat,
                             onSetExclusive = onSetExclusive,
+                            showQueueButton = true,
+                            queueActive = rightPanelMode == RightPanelMode.QUEUE,
+                            onToggleQueue = {
+                                rightPanelMode = if (rightPanelMode == RightPanelMode.QUEUE) {
+                                    RightPanelMode.NONE
+                                } else {
+                                    RightPanelMode.QUEUE
+                                }
+                                onSetQueueTab(rightPanelMode == RightPanelMode.QUEUE)
+                            },
+                            showLyricsButton = true,
+                            lyricsActive = rightPanelMode == RightPanelMode.LYRICS,
+                            onToggleLyrics = {
+                                rightPanelMode = if (rightPanelMode == RightPanelMode.LYRICS) {
+                                    RightPanelMode.NONE
+                                } else {
+                                    RightPanelMode.LYRICS
+                                }
+                                onSetQueueTab(false)
+                            },
                         )
-                        rightPanel(Modifier.weight(1f).fillMaxHeight(), false, true)
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = rightPanelMode != RightPanelMode.NONE,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        ) {
+                            rightPanel(Modifier.fillMaxSize(), false, true)
+                        }
                     }
                 }
 
@@ -353,6 +394,12 @@ fun NowPlayingScreen(
                                 onToggleShuffle = onToggleShuffle,
                                 onCycleRepeat = onCycleRepeat,
                                 compact = true,
+                                showQueueButton = true,
+                                queueActive = showQueueTab,
+                                onToggleQueue = { onSetQueueTab(!showQueueTab) },
+                                showLyricsButton = true,
+                                lyricsActive = !showQueueTab,
+                                onToggleLyrics = { onSetQueueTab(false) },
                             )
                             if (vuMeterEnabled) {
                                 LedVuMeter(levels = vuLevels, active = isPlaying)
@@ -748,6 +795,12 @@ private fun DesktopPlayerLeftPane(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSetExclusive: (Boolean) -> Unit,
+    showQueueButton: Boolean = false,
+    queueActive: Boolean = false,
+    onToggleQueue: () -> Unit = {},
+    showLyricsButton: Boolean = false,
+    lyricsActive: Boolean = false,
+    onToggleLyrics: () -> Unit = {},
 ) {
     Column(
         modifier = modifier,
@@ -837,6 +890,12 @@ private fun DesktopPlayerLeftPane(
             onToggleShuffle = onToggleShuffle,
             onCycleRepeat = onCycleRepeat,
             compact = false,
+            showQueueButton = showQueueButton,
+            queueActive = queueActive,
+            onToggleQueue = onToggleQueue,
+            showLyricsButton = showLyricsButton,
+            lyricsActive = lyricsActive,
+            onToggleLyrics = onToggleLyrics,
         )
 
         if (vuMeterEnabled) {
@@ -962,6 +1021,12 @@ private fun MobileBottomDeck(
             onToggleShuffle = onToggleShuffle,
             onCycleRepeat = onCycleRepeat,
             compact = true,
+            showQueueButton = true,
+            queueActive = showQueueTab,
+            onToggleQueue = { onSetQueueTab(!showQueueTab) },
+            showLyricsButton = true,
+            lyricsActive = !showQueueTab,
+            onToggleLyrics = { onSetQueueTab(false) },
         )
         if (vuMeterEnabled) {
             LedVuMeter(
@@ -1142,6 +1207,8 @@ private fun formatQualityDetailLine(track: TrackModel): String {
     return parts.joinToString(" • ")
 }
 
+private enum class RightPanelMode { NONE, LYRICS, QUEUE }
+
 @Composable
 private fun TransportControls(
     isPlaying: Boolean,
@@ -1155,6 +1222,12 @@ private fun TransportControls(
     onCycleRepeat: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    showQueueButton: Boolean = false,
+    queueActive: Boolean = false,
+    onToggleQueue: () -> Unit = {},
+    showLyricsButton: Boolean = false,
+    lyricsActive: Boolean = false,
+    onToggleLyrics: () -> Unit = {},
 ) {
     val sideSize = if (compact) 40.dp else 42.dp
     val navSize = 46.dp
@@ -1170,6 +1243,22 @@ private fun TransportControls(
             horizontalArrangement = Arrangement.spacedBy(rowSpacing),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (showQueueButton) {
+                Box(contentAlignment = Alignment.BottomCenter) {
+                    HoverIconButton(
+                        icon = KuroIcons.Queue,
+                        contentDescription = "Danh sách phát",
+                        onClick = onToggleQueue,
+                        tint = if (queueActive) accentColor else KuroColors.TextSecondary,
+                        hoverTint = if (queueActive) accentColor else KuroColors.TextPrimary,
+                        size = sideSize,
+                        iconSize = 19.dp,
+                    )
+                    if (queueActive) {
+                        PillDot(color = accentColor, size = 4.dp, modifier = Modifier.padding(bottom = 2.dp))
+                    }
+                }
+            }
             Box(contentAlignment = Alignment.BottomCenter) {
                 HoverIconButton(
                     icon = KuroIcons.Shuffle,
@@ -1230,6 +1319,22 @@ private fun TransportControls(
                 )
                 if (repeatMode != RepeatMode.OFF) {
                     PillDot(color = accentColor, size = 4.dp, modifier = Modifier.padding(bottom = 2.dp))
+                }
+            }
+            if (showLyricsButton) {
+                Box(contentAlignment = Alignment.BottomCenter) {
+                    HoverIconButton(
+                        icon = KuroIcons.Lyrics,
+                        contentDescription = "Lời bài hát",
+                        onClick = onToggleLyrics,
+                        tint = if (lyricsActive) accentColor else KuroColors.TextSecondary,
+                        hoverTint = if (lyricsActive) accentColor else KuroColors.TextPrimary,
+                        size = sideSize,
+                        iconSize = 19.dp,
+                    )
+                    if (lyricsActive) {
+                        PillDot(color = accentColor, size = 4.dp, modifier = Modifier.padding(bottom = 2.dp))
+                    }
                 }
             }
         }
