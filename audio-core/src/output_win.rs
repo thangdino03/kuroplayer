@@ -243,45 +243,112 @@ mod imp {
                 let mut exclusive_ok = false;
                 let mut exclusive_bits = target_bits as u32;
                 let mut exclusive_format = RenderFormat::Pcm16;
-                let mut tried_formats = Vec::new();
+                let mut last_ex_err = String::new();
 
                 if config.exclusive {
-                    let mut durations = vec![hns_preferred];
-                    for fallback in [500_000i64, 200_000, 100_000] {
-                        if !durations.contains(&fallback) {
+                    let mut default_period: i64 = 0;
+                    let mut min_period: i64 = 0;
+                    let _ = audio_client.GetDevicePeriod(
+                        Some(&mut default_period),
+                        Some(&mut min_period),
+                    );
+                    let mut durations = Vec::new();
+                    if min_period > 0 {
+                        durations.push(min_period);
+                    }
+                    if default_period > 0 && !durations.contains(&default_period) {
+                        durations.push(default_period);
+                    }
+                    for fallback in [hns_preferred, 500_000i64, 200_000, 100_000] {
+                        if fallback > 0 && !durations.contains(&fallback) {
                             durations.push(fallback);
                         }
                     }
                     'cand: for &(v_bits, c_bits, fmt) in &candidates {
-                        tried_formats.push(format!("{v_bits}-in-{c_bits}@{target_rate}Hz"));
                         let wf_exclusive =
                             build_pcm_extensible_container(target_rate, channels, v_bits, c_bits);
-                        let supported = audio_client
-                            .IsFormatSupported(
-                                AUDCLNT_SHAREMODE_EXCLUSIVE,
-                                &wf_exclusive.Format,
-                                None,
-                            )
-                            .is_ok();
-                        if !supported {
+                        if let Err(e) = audio_client.IsFormatSupported(
+                            AUDCLNT_SHAREMODE_EXCLUSIVE,
+                            &wf_exclusive.Format,
+                            None,
+                        ) {
+                            last_ex_err = format!(
+                                "EX fail: step=IsFormatSupported, err=0x{:08X}, fmt={}/{}/{}/{}, buf=0",
+                                e.code().0 as u32,
+                                target_rate,
+                                c_bits,
+                                v_bits,
+                                channels
+                            );
+                            eprintln!("{last_ex_err}");
                             continue;
                         }
                         for &hns in &durations {
-                            if audio_client
-                                .Initialize(
-                                    AUDCLNT_SHAREMODE_EXCLUSIVE,
-                                    0,
-                                    hns,
-                                    hns,
-                                    &wf_exclusive.Format,
-                                    None,
-                                )
-                                .is_ok()
-                            {
-                                exclusive_ok = true;
-                                exclusive_bits = v_bits as u32;
-                                exclusive_format = fmt;
-                                break 'cand;
+                            match audio_client.Initialize(
+                                AUDCLNT_SHAREMODE_EXCLUSIVE,
+                                0,
+                                hns,
+                                hns,
+                                &wf_exclusive.Format,
+                                None,
+                            ) {
+                                Ok(()) => {
+                                    exclusive_ok = true;
+                                    exclusive_bits = v_bits as u32;
+                                    exclusive_format = fmt;
+                                    break 'cand;
+                                }
+                                Err(e) if e.code() == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED => {
+                                    if let Ok(aligned_frames) = audio_client.GetBufferSize() {
+                                        let aligned_hns = ((10_000_000.0 * aligned_frames as f64
+                                            / target_rate as f64)
+                                            + 0.5)
+                                            as i64;
+                                        if let Ok(re_client) =
+                                            device.Activate::<IAudioClient>(CLSCTX_ALL, None)
+                                        {
+                                            match re_client.Initialize(
+                                                AUDCLNT_SHAREMODE_EXCLUSIVE,
+                                                0,
+                                                aligned_hns,
+                                                aligned_hns,
+                                                &wf_exclusive.Format,
+                                                None,
+                                            ) {
+                                                Ok(()) => {
+                                                    audio_client = re_client;
+                                                    exclusive_ok = true;
+                                                    exclusive_bits = v_bits as u32;
+                                                    exclusive_format = fmt;
+                                                    break 'cand;
+                                                }
+                                                Err(e2) => {
+                                                    last_ex_err = format!(
+                                                        "EX fail: step=Initialize(realign), err=0x{:08X}, fmt={}/{}/{}/{}, buf={}",
+                                                        e2.code().0 as u32,
+                                                        target_rate,
+                                                        c_bits,
+                                                        v_bits,
+                                                        channels,
+                                                        aligned_frames
+                                                    );
+                                                    eprintln!("{last_ex_err}");
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    last_ex_err = format!(
+                                        "EX fail: step=Initialize, err=0x{:08X}, fmt={}/{}/{}/{}, buf=0",
+                                        e.code().0 as u32,
+                                        target_rate,
+                                        c_bits,
+                                        v_bits,
+                                        channels
+                                    );
+                                    eprintln!("{last_ex_err}");
+                                }
                             }
                         }
                     }
@@ -291,11 +358,15 @@ mod imp {
                     if let Some(handle) = mm_task_handle {
                         let _ = AvRevertMmThreadCharacteristics(handle);
                     }
-                    return Err(format!(
-                        "WASAPI Exclusive mode unavailable for {} (tried: {})",
-                        target_rate,
-                        tried_formats.join(", ")
-                    ));
+                    let msg = if last_ex_err.is_empty() {
+                        format!(
+                            "EX fail: step=Initialize, err=unknown, fmt={}/{}/{}/{}, buf=0",
+                            target_rate, target_bits, target_bits, channels
+                        )
+                    } else {
+                        last_ex_err
+                    };
+                    return Err(msg);
                 }
 
                 let chosen_rate;
