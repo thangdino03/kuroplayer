@@ -1,6 +1,7 @@
 package app.kuroaudio.player.ui.screens
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -435,6 +436,8 @@ fun NowPlayingScreen(
                             onToggleShuffle = onToggleShuffle,
                             onCycleRepeat = onCycleRepeat,
                             onSetExclusive = onSetExclusive,
+                            showQueueTab = showQueueTab,
+                            onSetQueueTab = onSetQueueTab,
                         )
                     }
                 }
@@ -472,6 +475,8 @@ fun NowPlayingScreen(
                             onToggleShuffle = onToggleShuffle,
                             onCycleRepeat = onCycleRepeat,
                             onSetExclusive = onSetExclusive,
+                            showQueueTab = showQueueTab,
+                            onSetQueueTab = onSetQueueTab,
                         )
                         rightPanel(Modifier.fillMaxWidth().height(300.dp), true, false)
                     }
@@ -982,6 +987,8 @@ private fun MobileBottomDeck(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onSetExclusive: (Boolean) -> Unit,
+    showQueueTab: Boolean = false,
+    onSetQueueTab: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
