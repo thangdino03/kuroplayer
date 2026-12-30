@@ -245,6 +245,9 @@ mod imp {
                 let mut exclusive_format = RenderFormat::Pcm16;
                 let mut last_ex_err = String::new();
 
+                const AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED: windows::core::HRESULT =
+                    windows::core::HRESULT(0x88890019_u32 as _);
+
                 if config.exclusive {
                     let mut default_period: i64 = 0;
                     let mut min_period: i64 = 0;
@@ -267,11 +270,14 @@ mod imp {
                     'cand: for &(v_bits, c_bits, fmt) in &candidates {
                         let wf_exclusive =
                             build_pcm_extensible_container(target_rate, channels, v_bits, c_bits);
-                        if let Err(e) = audio_client.IsFormatSupported(
-                            AUDCLNT_SHAREMODE_EXCLUSIVE,
-                            &wf_exclusive.Format,
-                            None,
-                        ) {
+                        if let Err(e) = audio_client
+                            .IsFormatSupported(
+                                AUDCLNT_SHAREMODE_EXCLUSIVE,
+                                &wf_exclusive.Format,
+                                None,
+                            )
+                            .ok()
+                        {
                             last_ex_err = format!(
                                 "EX fail: step=IsFormatSupported, err=0x{:08X}, fmt={}/{}/{}/{}, buf=0",
                                 e.code().0 as u32,
