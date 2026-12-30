@@ -206,7 +206,7 @@ mod imp {
                     || lower_name.contains("dac")
                     || lower_name.contains("external");
 
-                let audio_client: IAudioClient = device
+                let mut audio_client: IAudioClient = device
                     .Activate(CLSCTX_ALL, None)
                     .map_err(|e| format!("WASAPI Activate IAudioClient failed: {e}"))?;
 
