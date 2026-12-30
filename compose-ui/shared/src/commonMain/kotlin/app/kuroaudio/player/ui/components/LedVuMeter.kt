@@ -49,7 +49,7 @@ private val VU_THRESHOLDS = floatArrayOf(
 private const val VU_LED_COUNT = 13
 private const val VU_RED_START = 9
 private const val VU_FLOOR_DB = -30f
-private const val VU_RELEASE_DB_PER_SEC = 60f
+private const val VU_RELEASE_DB_PER_SEC = 120f
 
 private val VU_LABEL_COL_WIDTH = 14.dp
 private val VU_LABEL_GAP = 4.dp
@@ -61,7 +61,7 @@ private val RED_LIT = Color(0xFFFF0000)
 private val RED_DIM = Color(0xFF300300)
 private val MINT_LABEL = Color(0xFF5CE6A8)
 
-/** Instant attack, crisp linear release at 60 dB/s (drops +6 -> -6 dB in ~200 ms). */
+/** Instant attack, fast linear release at 120 dB/s (~100 ms from +6 to -6 dB). */
 private fun ballisticStep(current: Float, target: Float, dtSeconds: Float): Float {
     if (target >= current) return target
     val dt = dtSeconds.coerceIn(0f, 0.1f)
@@ -82,7 +82,7 @@ private fun cellColor(level: Float, index: Int): Color {
 }
 
 /**
- * Classic stereo LED VU meter on `#000000` with instant attack, crisp 60 dB/s release,
+ * Classic stereo LED VU meter on `#000000` with instant attack, fast 120 dB/s release,
  * continuous per-cell intensity gradient, and aligned top/bottom hairline borders.
  */
 @Composable

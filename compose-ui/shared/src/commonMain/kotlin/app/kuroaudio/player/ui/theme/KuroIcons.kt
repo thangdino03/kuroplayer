@@ -213,6 +213,102 @@ object KuroIcons {
         }
     }
 
+    /** Speech bubble with text lines — lyrics tab. */
+    val Lyrics: ImageVector = icon("Lyrics") {
+        stroke {
+            moveTo(5f, 5f); lineTo(19f, 5f)
+            curveTo(20.1f, 5f, 21f, 5.9f, 21f, 7f)
+            lineTo(21f, 15f)
+            curveTo(21f, 16.1f, 20.1f, 17f, 19f, 17f)
+            lineTo(11f, 17f)
+            lineTo(7f, 21f)
+            lineTo(7f, 17f)
+            lineTo(5f, 17f)
+            curveTo(3.9f, 17f, 3f, 16.1f, 3f, 15f)
+            lineTo(3f, 7f)
+            curveTo(3f, 5.9f, 3.9f, 5f, 5f, 5f)
+            close()
+        }
+        stroke {
+            moveTo(7f, 10f); lineTo(17f, 10f)
+            moveTo(7f, 13.5f); lineTo(13.5f, 13.5f)
+        }
+    }
+
+    /** Plain letter A — original lyrics. */
+    val TextOriginal: ImageVector = icon("TextOriginal") {
+        stroke {
+            moveTo(5.5f, 19f); lineTo(12f, 5f); lineTo(18.5f, 19f)
+            moveTo(8f, 14.5f); lineTo(16f, 14.5f)
+        }
+    }
+
+    /** Letter A with sound waves — transliteration / pronunciation. */
+    val Pronunciation: ImageVector = icon("Pronunciation") {
+        stroke {
+            moveTo(3.5f, 19f); lineTo(8f, 6f); lineTo(12.5f, 19f)
+            moveTo(5f, 15f); lineTo(11f, 15f)
+        }
+        stroke(1.5f) {
+            moveTo(15.5f, 10f)
+            curveTo(17.2f, 11.5f, 17.2f, 14.5f, 15.5f, 16f)
+            moveTo(18.5f, 7.5f)
+            curveTo(21.2f, 10.5f, 21.2f, 15.5f, 18.5f, 18.5f)
+        }
+    }
+
+    val TextDecrease: ImageVector = icon("TextDecrease") {
+        stroke {
+            moveTo(3.5f, 19f); lineTo(8.5f, 6f); lineTo(13.5f, 19f)
+            moveTo(5.5f, 15f); lineTo(11.5f, 15f)
+            moveTo(15.5f, 17f); lineTo(20.5f, 17f)
+        }
+    }
+
+    val TextIncrease: ImageVector = icon("TextIncrease") {
+        stroke {
+            moveTo(3.5f, 19f); lineTo(8.5f, 6f); lineTo(13.5f, 19f)
+            moveTo(5.5f, 15f); lineTo(11.5f, 15f)
+            moveTo(15.5f, 17f); lineTo(20.5f, 17f)
+            moveTo(18f, 14.5f); lineTo(18f, 19.5f)
+        }
+    }
+
+    val Minus: ImageVector = icon("Minus") {
+        stroke { moveTo(5f, 12f); lineTo(19f, 12f) }
+    }
+
+    /** Lightning bolt — exclusive output mode. */
+    val Exclusive: ImageVector = icon("Exclusive") {
+        stroke {
+            moveTo(13f, 3f); lineTo(6f, 13f); lineTo(11.5f, 13f)
+            lineTo(11f, 21f); lineTo(18f, 11f); lineTo(12.5f, 11f)
+            close()
+        }
+    }
+
+    /** Connected nodes — shared output mode. */
+    val Shared: ImageVector = icon("Shared") {
+        stroke {
+            circle(6f, 12f, 2.4f)
+            circle(18f, 6f, 2.4f)
+            circle(18f, 18f, 2.4f)
+            moveTo(8.1f, 10.9f); lineTo(15.9f, 7.1f)
+            moveTo(8.1f, 13.1f); lineTo(15.9f, 16.9f)
+        }
+    }
+
+    /** Equalizer / lossless waveform — audio quality indicator. */
+    val Waveform: ImageVector = icon("Waveform") {
+        stroke(2f) {
+            moveTo(4f, 11f); lineTo(4f, 13f)
+            moveTo(8f, 7.5f); lineTo(8f, 16.5f)
+            moveTo(12f, 4.5f); lineTo(12f, 19.5f)
+            moveTo(16f, 8f); lineTo(16f, 16f)
+            moveTo(20f, 10.5f); lineTo(20f, 13.5f)
+        }
+    }
+
     val Clock: ImageVector = icon("Clock") {
         stroke { circle(12f, 12f, 8f) }
         stroke {

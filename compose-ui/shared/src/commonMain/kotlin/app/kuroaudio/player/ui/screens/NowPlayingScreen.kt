@@ -9,10 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.hoverable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,7 +18,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,14 +50,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.kuroaudio.player.bridge.BitPerfectLevel
@@ -71,32 +66,30 @@ import app.kuroaudio.player.bridge.LyricLineModel
 import app.kuroaudio.player.bridge.LyricsSnapshot
 import app.kuroaudio.player.bridge.PlayState
 import app.kuroaudio.player.bridge.PlaybackSnapshot
+import app.kuroaudio.player.bridge.QualityTier
 import app.kuroaudio.player.bridge.TrackModel
 import app.kuroaudio.player.bridge.VuSnapshot
-import app.kuroaudio.player.ui.components.BadgePill
 import app.kuroaudio.player.ui.components.HoverIconButton
 import app.kuroaudio.player.ui.components.HoverRowLayout
 import app.kuroaudio.player.ui.components.LedVuMeter
 import app.kuroaudio.player.ui.components.LoadingPill
-import app.kuroaudio.player.ui.components.PillButton
 import app.kuroaudio.player.ui.components.PillDot
-import app.kuroaudio.player.ui.components.QualityBadge
-import app.kuroaudio.player.ui.components.SegmentedControl
-import app.kuroaudio.player.ui.components.ThinDivider
 import app.kuroaudio.player.ui.components.TrackCoverThumb
 import app.kuroaudio.player.ui.components.formatDuration
 import app.kuroaudio.player.ui.components.formatOffsetLabel
-import app.kuroaudio.player.ui.components.formatSpecsLine
+import app.kuroaudio.player.ui.components.formatSampleRateKhz
 import app.kuroaudio.player.ui.theme.KuroColors
 import app.kuroaudio.player.ui.theme.KuroIcons
 import app.kuroaudio.player.ui.theme.KuroMono
 import app.kuroaudio.player.ui.theme.KuroSans
 import app.kuroaudio.player.viewmodel.RepeatMode
-import kotlin.math.abs
 
 /**
- * Now Playing: two columns on Windows (cover + transport + VU on the left, lyrics/queue
- * on the right) and a single adaptive scroll column on Android.
+ * Now Playing:
+ * - Wide screens (Windows / tablets): Apple Music-style two-column layout — cover, full
+ *   audio quality, seekbar, transport and VU on the left; large lyrics on the right.
+ * - Phones: compact cover/title header, lyrics fill the middle, and the player deck
+ *   (seekbar, quality, transport, VU) stays pinned at the bottom without hidden scrolling.
  */
 @Composable
 fun NowPlayingScreen(
@@ -153,110 +146,33 @@ fun NowPlayingScreen(
     val hasTransliteration = remember(lyrics.lines) {
         lyrics.lines.any { it.transliteration.isNotBlank() && it.transliteration != it.original }
     }
-    var showSourceDialog by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // ---------------- Compact icon-only Top bar ----------------
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(42.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            TopChipIcon(
-                icon = KuroIcons.Back,
-                description = "Quay lại thư viện",
-                active = false,
-                accentColor = accentColor,
-                onClick = onBack,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            if (track != null) {
-                TopChipIcon(
-                    icon = KuroIcons.MusicNote,
-                    description = "Thông tin nguồn nhạc",
-                    active = showSourceDialog,
-                    accentColor = accentColor,
-                    onClick = { showSourceDialog = !showSourceDialog },
-                )
-            }
-            TopChipIcon(
-                icon = KuroIcons.Volume,
-                description = "Bật/tắt VU Meter",
-                active = vuMeterEnabled,
-                accentColor = accentColor,
-                onClick = onToggleVuMeter,
-            )
-            TopChipIcon(
-                icon = KuroIcons.Eq,
-                description = "Bộ chỉnh EQ",
-                active = false,
-                accentColor = accentColor,
-                onClick = onOpenEq,
-            )
-            TopChipIcon(
-                icon = KuroIcons.Settings,
-                description = "Cài đặt",
-                active = false,
-                accentColor = accentColor,
-                onClick = onOpenSettings,
-            )
-            TopChipIcon(
-                icon = if (isFullscreen) KuroIcons.FullscreenExit else KuroIcons.Fullscreen,
-                description = if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình",
-                active = isFullscreen,
-                accentColor = accentColor,
-                onClick = onToggleFullscreen,
-            )
-        }
+        PlayerTopBar(
+            vuMeterEnabled = vuMeterEnabled,
+            isFullscreen = isFullscreen,
+            accentColor = accentColor,
+            onBack = onBack,
+            onToggleVuMeter = onToggleVuMeter,
+            onOpenEq = onOpenEq,
+            onOpenSettings = onOpenSettings,
+            onToggleFullscreen = onToggleFullscreen,
+        )
 
-        if (showSourceDialog && track != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(KuroColors.SurfaceElevated)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(
-                        text = "Nguồn nhạc: ${track.format} • ${formatSpecsLine(track)}",
-                        color = KuroColors.TextPrimary,
-                        fontSize = 11.sp,
-                        fontFamily = KuroMono,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "Decoder: ${state.decoderBackend} • ${track.channels}ch • ${track.qualityTier.label}",
-                        color = KuroColors.TextSecondary,
-                        fontSize = 10.sp,
-                        fontFamily = KuroMono,
-                    )
-                    Text(
-                        text = track.path,
-                        color = KuroColors.TextTertiary,
-                        fontSize = 10.sp,
-                        fontFamily = KuroMono,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        // ---------------- Content ----------------
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
-            val twoColumn = maxWidth >= 880.dp
-            val rightPanel: @Composable (Modifier) -> Unit = { panelModifier ->
+            val wideLayout = maxWidth >= 720.dp && maxHeight >= 440.dp
+            val compactLandscape = !wideLayout && maxWidth >= 600.dp && maxWidth > maxHeight
+            val compactFixedPortrait = !wideLayout && !compactLandscape && maxHeight >= 580.dp
+
+            val rightPanel: @Composable (Modifier, Boolean, Boolean) -> Unit = { panelModifier, compact, alignEnd ->
                 RightPanel(
                     modifier = panelModifier,
+                    compact = compact,
+                    alignLyricsEnd = alignEnd,
                     state = state,
                     lyrics = lyrics,
                     lyricsLoading = lyricsLoading,
@@ -288,52 +204,164 @@ fun NowPlayingScreen(
                 )
             }
 
-            val leftPane: @Composable () -> Unit = {
-                PlayerLeftPane(
-                    state = state,
-                    track = track,
-                    coverBitmap = coverBitmap,
-                    accentColor = accentColor,
-                    vuLevels = vuLevels,
-                    vuMeterEnabled = vuMeterEnabled,
-                    exclusive = audioOutputExclusive,
-                    isPlaying = isPlaying,
-                    shuffleEnabled = shuffleEnabled,
-                    repeatMode = repeatMode,
-                    onTogglePlayPause = onTogglePlayPause,
-                    onPrevious = onPrevious,
-                    onNext = onNext,
-                    onSeekTo = onSeekTo,
-                    onToggleShuffle = onToggleShuffle,
-                    onCycleRepeat = onCycleRepeat,
-                    onSetExclusive = onSetExclusive,
-                )
-            }
-
-            if (twoColumn) {
-                Row(
-                    modifier = Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                ) {
-                    Box(
+            when {
+                wideLayout -> {
+                    val leftWidth = (maxWidth * 0.36f).coerceIn(296.dp, 380.dp)
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
+                            .fillMaxSize()
+                            .padding(start = 26.dp, end = 30.dp, top = 2.dp, bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(30.dp),
                     ) {
-                        leftPane()
+                        DesktopPlayerLeftPane(
+                            modifier = Modifier.width(leftWidth).fillMaxHeight(),
+                            state = state,
+                            track = track,
+                            coverBitmap = coverBitmap,
+                            accentColor = accentColor,
+                            vuLevels = vuLevels,
+                            vuMeterEnabled = vuMeterEnabled,
+                            exclusive = audioOutputExclusive,
+                            isPlaying = isPlaying,
+                            shuffleEnabled = shuffleEnabled,
+                            repeatMode = repeatMode,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onPrevious = onPrevious,
+                            onNext = onNext,
+                            onSeekTo = onSeekTo,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onSetExclusive = onSetExclusive,
+                        )
+                        rightPanel(Modifier.weight(1f).fillMaxHeight(), false, true)
                     }
-                    rightPanel(Modifier.weight(1.12f).fillMaxHeight())
                 }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    leftPane()
-                    rightPanel(Modifier.fillMaxWidth().height(440.dp))
+
+                compactLandscape -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .width((maxWidth * 0.42f).coerceIn(250.dp, 320.dp))
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CompactTrackHeader(
+                                track = track,
+                                coverBitmap = coverBitmap,
+                                accentColor = accentColor,
+                            )
+                            if (track != null) {
+                                AudioQualityInfo(
+                                    track = track,
+                                    state = state,
+                                    exclusive = audioOutputExclusive,
+                                    accentColor = accentColor,
+                                    onToggleExclusive = { onSetExclusive(!audioOutputExclusive) },
+                                    centered = false,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            SeekBar(
+                                positionMs = state.positionMs,
+                                durationMs = if (state.durationMs > 0) state.durationMs else (track?.durationMs ?: 0L),
+                                accentColor = accentColor,
+                                enabled = track != null,
+                                onSeekTo = onSeekTo,
+                            )
+                            TransportControls(
+                                isPlaying = isPlaying,
+                                shuffleEnabled = shuffleEnabled,
+                                repeatMode = repeatMode,
+                                accentColor = accentColor,
+                                onTogglePlayPause = onTogglePlayPause,
+                                onPrevious = onPrevious,
+                                onNext = onNext,
+                                onToggleShuffle = onToggleShuffle,
+                                onCycleRepeat = onCycleRepeat,
+                                compact = true,
+                            )
+                            if (vuMeterEnabled) {
+                                LedVuMeter(levels = vuLevels, active = isPlaying)
+                            }
+                        }
+                        rightPanel(Modifier.weight(1f).fillMaxHeight(), true, false)
+                    }
+                }
+
+                compactFixedPortrait -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        CompactTrackHeader(
+                            track = track,
+                            coverBitmap = coverBitmap,
+                            accentColor = accentColor,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+                        )
+                        rightPanel(
+                            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp),
+                            true,
+                            false,
+                        )
+                        MobileBottomDeck(
+                            state = state,
+                            track = track,
+                            accentColor = accentColor,
+                            vuLevels = vuLevels,
+                            vuMeterEnabled = vuMeterEnabled,
+                            exclusive = audioOutputExclusive,
+                            isPlaying = isPlaying,
+                            shuffleEnabled = shuffleEnabled,
+                            repeatMode = repeatMode,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onPrevious = onPrevious,
+                            onNext = onNext,
+                            onSeekTo = onSeekTo,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onSetExclusive = onSetExclusive,
+                        )
+                    }
+                }
+
+                else -> {
+                    // Short split-screen window: controls stay above the fold, lyrics scroll below.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CompactTrackHeader(
+                            track = track,
+                            coverBitmap = coverBitmap,
+                            accentColor = accentColor,
+                        )
+                        MobileBottomDeck(
+                            state = state,
+                            track = track,
+                            accentColor = accentColor,
+                            vuLevels = vuLevels,
+                            vuMeterEnabled = vuMeterEnabled,
+                            exclusive = audioOutputExclusive,
+                            isPlaying = isPlaying,
+                            shuffleEnabled = shuffleEnabled,
+                            repeatMode = repeatMode,
+                            onTogglePlayPause = onTogglePlayPause,
+                            onPrevious = onPrevious,
+                            onNext = onNext,
+                            onSeekTo = onSeekTo,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onSetExclusive = onSetExclusive,
+                        )
+                        rightPanel(Modifier.fillMaxWidth().height(300.dp), true, false)
+                    }
                 }
             }
         }
@@ -341,8 +369,66 @@ fun NowPlayingScreen(
 }
 
 @Composable
-private fun TopChipIcon(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun PlayerTopBar(
+    vuMeterEnabled: Boolean,
+    isFullscreen: Boolean,
+    accentColor: Color,
+    onBack: () -> Unit,
+    onToggleVuMeter: () -> Unit,
+    onOpenEq: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        TopBarIcon(
+            icon = KuroIcons.Back,
+            description = "Quay lại thư viện",
+            active = false,
+            accentColor = accentColor,
+            onClick = onBack,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        TopBarIcon(
+            icon = KuroIcons.Volume,
+            description = "Bật/tắt VU Meter",
+            active = vuMeterEnabled,
+            accentColor = accentColor,
+            onClick = onToggleVuMeter,
+        )
+        TopBarIcon(
+            icon = KuroIcons.Eq,
+            description = "Bộ chỉnh EQ",
+            active = false,
+            accentColor = accentColor,
+            onClick = onOpenEq,
+        )
+        TopBarIcon(
+            icon = KuroIcons.Settings,
+            description = "Cài đặt",
+            active = false,
+            accentColor = accentColor,
+            onClick = onOpenSettings,
+        )
+        TopBarIcon(
+            icon = if (isFullscreen) KuroIcons.FullscreenExit else KuroIcons.Fullscreen,
+            description = if (isFullscreen) "Thoát toàn màn hình" else "Toàn màn hình",
+            active = isFullscreen,
+            accentColor = accentColor,
+            onClick = onToggleFullscreen,
+        )
+    }
+}
+
+@Composable
+private fun TopBarIcon(
+    icon: ImageVector,
     description: String,
     active: Boolean,
     accentColor: Color,
@@ -356,14 +442,57 @@ private fun TopChipIcon(
         hoverTint = if (active) accentColor else KuroColors.TextPrimary,
         size = 36.dp,
         iconSize = 18.dp,
-        background = if (active) accentColor.copy(alpha = 0.16f) else KuroColors.Surface.copy(alpha = 0.65f),
+        background = if (active) accentColor.copy(alpha = 0.16f) else Color.Transparent,
         circle = true,
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlayerLeftPane(
+private fun CoverArt(
+    bitmap: ImageBitmap?,
+    title: String?,
+    accentColor: Color,
+    corner: Dp,
+    iconSize: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.clip(RoundedCornerShape(corner))) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = title ?: "Ảnh bìa",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                accentColor.copy(alpha = 0.30f),
+                                KuroColors.SurfaceElevated,
+                                KuroColors.Surface,
+                            ),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = KuroIcons.MusicNote,
+                    contentDescription = null,
+                    tint = accentColor.copy(alpha = 0.75f),
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopPlayerLeftPane(
+    modifier: Modifier,
     state: PlaybackSnapshot,
     track: TrackModel?,
     coverBitmap: ImageBitmap?,
@@ -382,116 +511,72 @@ private fun PlayerLeftPane(
     onCycleRepeat: () -> Unit,
     onSetExclusive: (Boolean) -> Unit,
 ) {
-    // Cột trái: cover art vuông 1:1 + info/badges + controls + VU (gọn, không cuộn)
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = modifier,
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // ---------------- Cover art (1:1 square, centered) ----------------
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f, fill = true)
                 .fillMaxWidth(),
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .aspectRatio(1f)
-                    .widthIn(min = 120.dp, max = 320.dp)
-                    .clip(RoundedCornerShape(16.dp)),
-            ) {
-                if (coverBitmap != null) {
-                    Image(
-                        bitmap = coverBitmap,
-                        contentDescription = track?.title ?: "Ảnh bìa",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        accentColor.copy(alpha = 0.30f),
-                                        KuroColors.SurfaceElevated,
-                                        KuroColors.Surface,
-                                    ),
-                                ),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = KuroIcons.MusicNote,
-                            contentDescription = null,
-                            tint = accentColor.copy(alpha = 0.75f),
-                            modifier = Modifier.size(64.dp),
-                        )
-                    }
-                }
-            }
+            val coverSize = minOf(maxWidth, maxHeight).coerceIn(96.dp, 380.dp)
+            CoverArt(
+                bitmap = coverBitmap,
+                title = track?.title,
+                accentColor = accentColor,
+                corner = 12.dp,
+                iconSize = 64.dp,
+                modifier = Modifier.size(coverSize),
+            )
         }
 
-        // ---------------- Title / Artist / Album ----------------
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = track?.title ?: "Chưa phát bài nào",
                 color = KuroColors.TextPrimary,
-                fontSize = 19.sp,
-                lineHeight = 24.sp,
+                fontSize = 20.sp,
+                lineHeight = 25.sp,
                 fontFamily = KuroSans,
                 fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
                 text = if (track != null) {
+                    val artist = track.artist.ifBlank { "Không rõ nghệ sĩ" }
                     val album = track.album.ifBlank { "Không rõ album" }
-                    "${track.artist.ifBlank { "Không rõ nghệ sĩ" }} • $album"
+                    "$artist • $album"
                 } else {
                     "Chọn một bài hát trong thư viện"
                 },
                 color = KuroColors.TextSecondary,
                 fontSize = 12.sp,
                 fontFamily = KuroSans,
-                textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
 
-        // ---------------- Badges + Shared/Exclusive (1 compact FlowRow) ----------------
         if (track != null) {
-            FlowRow(
+            AudioQualityInfo(
+                track = track,
+                state = state,
+                exclusive = exclusive,
+                accentColor = accentColor,
+                onToggleExclusive = { onSetExclusive(!exclusive) },
+                centered = false,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                QualityBadge(tier = track.qualityTier)
-                SpecBadge(text = formatSpecsLine(track))
-                BitPerfectBadge(level = state.bitPerfectLevel)
-                SegmentedControl(
-                    options = listOf("Shared", "Exclusive"),
-                    selectedIndex = if (exclusive) 1 else 0,
-                    onSelect = { onSetExclusive(it == 1) },
-                    accent = accentColor,
-                )
-            }
+            )
         }
 
-        // ---------------- Seekbar ----------------
         SeekBar(
             positionMs = state.positionMs,
             durationMs = if (state.durationMs > 0) state.durationMs else (track?.durationMs ?: 0L),
@@ -500,142 +585,404 @@ private fun PlayerLeftPane(
             onSeekTo = onSeekTo,
         )
 
-        // ---------------- Transport controls ----------------
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(contentAlignment = Alignment.BottomCenter) {
-                    HoverIconButton(
-                        icon = KuroIcons.Shuffle,
-                        contentDescription = "Trộn bài",
-                        onClick = onToggleShuffle,
-                        tint = if (shuffleEnabled) accentColor else KuroColors.TextSecondary,
-                        hoverTint = if (shuffleEnabled) accentColor else KuroColors.TextPrimary,
-                        size = 42.dp,
-                        iconSize = 20.dp,
-                    )
-                    if (shuffleEnabled) {
-                        PillDot(color = accentColor, size = 4.dp, modifier = Modifier.padding(bottom = 3.dp))
-                    }
-                }
-                HoverIconButton(
-                    icon = KuroIcons.Previous,
-                    contentDescription = "Bài trước",
-                    onClick = onPrevious,
-                    tint = KuroColors.TextPrimary,
-                    hoverTint = Color.White,
-                    size = 46.dp,
-                    iconSize = 24.dp,
-                )
-                // Big circular Play / Pause
-                Box(
-                    modifier = Modifier
-                        .size(62.dp)
-                        .clip(CircleShape)
-                        .background(accentColor)
-                        .clickable(onClick = onTogglePlayPause),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) KuroIcons.Pause else KuroIcons.Play,
-                        contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
-                        tint = KuroColors.Background,
-                        modifier = Modifier.size(27.dp),
-                    )
-                }
-                HoverIconButton(
-                    icon = KuroIcons.Next,
-                    contentDescription = "Bài kế tiếp",
-                    onClick = onNext,
-                    tint = KuroColors.TextPrimary,
-                    hoverTint = Color.White,
-                    size = 46.dp,
-                    iconSize = 24.dp,
-                )
-                Box(contentAlignment = Alignment.BottomCenter) {
-                    HoverIconButton(
-                        icon = if (repeatMode == RepeatMode.ONE) KuroIcons.RepeatOne else KuroIcons.Repeat,
-                        contentDescription = "Chế độ lặp: ${repeatMode.label}",
-                        onClick = onCycleRepeat,
-                        tint = if (repeatMode != RepeatMode.OFF) accentColor else KuroColors.TextSecondary,
-                        hoverTint = if (repeatMode != RepeatMode.OFF) accentColor else KuroColors.TextPrimary,
-                        size = 42.dp,
-                        iconSize = 20.dp,
-                    )
-                    if (repeatMode != RepeatMode.OFF) {
-                        PillDot(color = accentColor, size = 4.dp, modifier = Modifier.padding(bottom = 3.dp))
-                    }
-                }
-            }
-        }
+        TransportControls(
+            isPlaying = isPlaying,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode,
+            accentColor = accentColor,
+            onTogglePlayPause = onTogglePlayPause,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onToggleShuffle = onToggleShuffle,
+            onCycleRepeat = onCycleRepeat,
+            compact = false,
+        )
 
-        // ---------------- LED VU Meter ----------------
         if (vuMeterEnabled) {
             LedVuMeter(
                 levels = vuLevels,
                 active = isPlaying,
-                modifier = Modifier.padding(top = 2.dp),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }
 }
 
 @Composable
-private fun SpecBadge(text: String) {
-    Box(
+private fun CompactTrackHeader(
+    track: TrackModel?,
+    coverBitmap: ImageBitmap?,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CoverArt(
+            bitmap = coverBitmap,
+            title = track?.title,
+            accentColor = accentColor,
+            corner = 10.dp,
+            iconSize = 28.dp,
+            modifier = Modifier.size(72.dp),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = track?.title ?: "Chưa phát bài nào",
+                color = KuroColors.TextPrimary,
+                fontSize = 18.sp,
+                lineHeight = 23.sp,
+                fontFamily = KuroSans,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = if (track != null) {
+                    val artist = track.artist.ifBlank { "Không rõ nghệ sĩ" }
+                    val album = track.album.ifBlank { "Không rõ album" }
+                    "$artist • $album"
+                } else {
+                    "Chọn một bài hát trong thư viện"
+                },
+                color = KuroColors.TextSecondary,
+                fontSize = 12.sp,
+                fontFamily = KuroSans,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MobileBottomDeck(
+    state: PlaybackSnapshot,
+    track: TrackModel?,
+    accentColor: Color,
+    vuLevels: VuSnapshot,
+    vuMeterEnabled: Boolean,
+    exclusive: Boolean,
+    isPlaying: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
+    onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onSetExclusive: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        SeekBar(
+            positionMs = state.positionMs,
+            durationMs = if (state.durationMs > 0) state.durationMs else (track?.durationMs ?: 0L),
+            accentColor = accentColor,
+            enabled = track != null,
+            onSeekTo = onSeekTo,
+        )
+        if (track != null) {
+            AudioQualityInfo(
+                track = track,
+                state = state,
+                exclusive = exclusive,
+                accentColor = accentColor,
+                onToggleExclusive = { onSetExclusive(!exclusive) },
+                centered = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        TransportControls(
+            isPlaying = isPlaying,
+            shuffleEnabled = shuffleEnabled,
+            repeatMode = repeatMode,
+            accentColor = accentColor,
+            onTogglePlayPause = onTogglePlayPause,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onToggleShuffle = onToggleShuffle,
+            onCycleRepeat = onCycleRepeat,
+            compact = true,
+        )
+        if (vuMeterEnabled) {
+            LedVuMeter(
+                levels = vuLevels,
+                active = isPlaying,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AudioQualityInfo(
+    track: TrackModel,
+    state: PlaybackSnapshot,
+    exclusive: Boolean,
+    accentColor: Color,
+    onToggleExclusive: () -> Unit,
+    modifier: Modifier = Modifier,
+    centered: Boolean = false,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(
+                6.dp,
+                if (centered) Alignment.CenterHorizontally else Alignment.Start,
+            ),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            QualityTierPill(tier = track.qualityTier)
+            BitPerfectPill(level = state.bitPerfectLevel)
+            HoverIconButton(
+                icon = if (exclusive) KuroIcons.Exclusive else KuroIcons.Shared,
+                contentDescription = if (exclusive) {
+                    "Đang phát Exclusive — nhấn để chuyển sang Shared"
+                } else {
+                    "Đang phát Shared — nhấn để chuyển sang Exclusive"
+                },
+                onClick = onToggleExclusive,
+                tint = if (exclusive) accentColor else KuroColors.TextSecondary,
+                hoverTint = if (exclusive) accentColor else KuroColors.TextPrimary,
+                size = 26.dp,
+                iconSize = 15.dp,
+                background = if (exclusive) accentColor.copy(alpha = 0.18f) else Color.Transparent,
+            )
+        }
+        Text(
+            text = formatQualityDetailLine(track, exclusive),
+            color = KuroColors.TextSecondary,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            fontFamily = KuroSans,
+            fontWeight = FontWeight.Medium,
+            textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun QualityTierPill(tier: QualityTier) {
+    val color = qualityTierColor(tier)
+    Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(KuroColors.Surface.copy(alpha = 0.9f))
+            .background(KuroColors.Surface.copy(alpha = 0.92f))
             .padding(horizontal = 9.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        Icon(
+            imageVector = KuroIcons.Waveform,
+            contentDescription = null,
+            tint = color,
+            modifier = Modifier.size(13.dp),
+        )
         Text(
-            text = text,
-            color = KuroColors.TextSecondary,
-            fontSize = 10.sp,
-            fontFamily = KuroMono,
-            fontWeight = FontWeight.Medium,
+            text = tier.label,
+            color = KuroColors.TextPrimary,
+            fontSize = 11.sp,
+            fontFamily = KuroSans,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun BitPerfectBadge(level: BitPerfectLevel) {
-    val color = when (level) {
-        BitPerfectLevel.MAX -> KuroColors.BitPerfectMax
-        BitPerfectLevel.NORMAL -> KuroColors.BitPerfectNormal
-        BitPerfectLevel.LOW -> KuroColors.BitPerfectLow
-        BitPerfectLevel.NONE -> KuroColors.BitPerfectNone
-    }
-    val label = when (level) {
-        BitPerfectLevel.MAX -> "BIT-PERFECT"
-        BitPerfectLevel.NORMAL -> "BIT-PERFECT · NORMAL"
-        BitPerfectLevel.LOW -> "BIT-PERFECT · LOW"
-        BitPerfectLevel.NONE -> "BIT-PERFECT · OFF"
+private fun BitPerfectPill(level: BitPerfectLevel) {
+    val color = bitPerfectColor(level)
+    val text = when (level) {
+        BitPerfectLevel.MAX -> "Bit-Perfect"
+        BitPerfectLevel.NORMAL -> "Bit-Perfect Normal"
+        BitPerfectLevel.LOW -> "Bit-Perfect Low"
+        BitPerfectLevel.NONE -> "Bit-Perfect Off"
     }
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(color.copy(alpha = 0.15f))
+            .background(color.copy(alpha = 0.14f))
             .padding(horizontal = 9.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         PillDot(color = color, size = 6.dp)
         Text(
-            text = label,
+            text = text,
             color = color,
-            fontSize = 10.sp,
-            fontFamily = KuroMono,
-            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            fontFamily = KuroSans,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
+    }
+}
+
+private fun qualityTierColor(tier: QualityTier): Color = when (tier) {
+    QualityTier.LOSSLESS -> KuroColors.Accent
+    QualityTier.HI_RES_LOSSLESS -> KuroColors.BadgeHiRes
+    QualityTier.DSD -> KuroColors.BadgeDsd
+    QualityTier.LOSSY -> KuroColors.TextSecondary
+    QualityTier.UNKNOWN -> KuroColors.TextTertiary
+}
+
+private fun bitPerfectColor(level: BitPerfectLevel): Color = when (level) {
+    BitPerfectLevel.MAX -> KuroColors.BitPerfectMax
+    BitPerfectLevel.NORMAL -> KuroColors.BitPerfectNormal
+    BitPerfectLevel.LOW -> KuroColors.BitPerfectLow
+    BitPerfectLevel.NONE -> KuroColors.BitPerfectNone
+}
+
+/** Always-visible Apple Music-style quality line: codec • bit depth/rate (or DSD) • channels • output mode. */
+private fun formatQualityDetailLine(track: TrackModel, exclusive: Boolean): String {
+    val parts = mutableListOf<String>()
+    val codec = track.format.trim()
+    if (codec.isNotEmpty()) parts += codec.uppercase()
+
+    if (track.qualityTier == QualityTier.DSD && track.sampleRateHz > 0) {
+        val multiple = ((track.sampleRateHz + 22_050) / 44_100).coerceAtLeast(1)
+        val tenths = (track.sampleRateHz + 50_000) / 100_000
+        parts += "DSD$multiple"
+        parts += "${tenths / 10}.${tenths % 10} MHz"
+    } else {
+        val bits = if (track.bitDepth > 0) "${track.bitDepth}-bit" else null
+        val rate = if (track.sampleRateHz > 0) {
+            formatSampleRateKhz(track.sampleRateHz).replace("kHz", " kHz")
+        } else {
+            null
+        }
+        when {
+            bits != null && rate != null -> parts += "$bits / $rate"
+            bits != null -> parts += bits
+            rate != null -> parts += rate
+        }
+        if (track.bitrateKbps > 0 &&
+            (track.bitDepth <= 0 || track.qualityTier == QualityTier.LOSSY)
+        ) {
+            parts += "${track.bitrateKbps} kbps"
+        }
+    }
+
+    when {
+        track.channels == 1 -> parts += "Mono"
+        track.channels == 2 -> parts += "Stereo"
+        track.channels > 2 -> parts += "${track.channels}ch"
+    }
+    parts += if (exclusive) "Exclusive" else "Shared"
+    return parts.joinToString(" • ")
+}
+
+@Composable
+private fun TransportControls(
+    isPlaying: Boolean,
+    shuffleEnabled: Boolean,
+    repeatMode: RepeatMode,
+    accentColor: Color,
+    onTogglePlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val sideSize = if (compact) 40.dp else 42.dp
+    val navSize = 46.dp
+    val playSize = if (compact) 60.dp else 62.dp
+    val rowSpacing = if (compact) 10.dp else 14.dp
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(rowSpacing),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(contentAlignment = Alignment.BottomCenter) {
+                HoverIconButton(
+                    icon = KuroIcons.Shuffle,
+                    contentDescription = "Trộn bài",
+                    onClick = onToggleShuffle,
+                    tint = if (shuffleEnabled) accentColor else KuroColors.TextSecondary,
+                    hoverTint = if (shuffleEnabled) accentColor else KuroColors.TextPrimary,
+                    size = sideSize,
+                    iconSize = 20.dp,
+                )
+                if (shuffleEnabled) {
+                    PillDot(color = accentColor, size = 4.dp, modifier = Modifier.padding(bottom = 2.dp))
+                }
+            }
+            HoverIconButton(
+                icon = KuroIcons.Previous,
+                contentDescription = "Bài trước",
+                onClick = onPrevious,
+                tint = KuroColors.TextPrimary,
+                hoverTint = Color.White,
+                size = navSize,
+                iconSize = 24.dp,
+            )
+            // Big circular Play / Pause
+            Box(
+                modifier = Modifier
+                    .size(playSize)
+                    .clip(CircleShape)
+                    .background(accentColor)
+                    .clickable(onClick = onTogglePlayPause),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) KuroIcons.Pause else KuroIcons.Play,
+                    contentDescription = if (isPlaying) "Tạm dừng" else "Phát",
+                    tint = KuroColors.Background,
+                    modifier = Modifier.size(if (compact) 25.dp else 27.dp),
+                )
+            }
+            HoverIconButton(
+                icon = KuroIcons.Next,
+                contentDescription = "Bài kế tiếp",
+                onClick = onNext,
+                tint = KuroColors.TextPrimary,
+                hoverTint = Color.White,
+                size = navSize,
+                iconSize = 24.dp,
+            )
+            Box(contentAlignment = Alignment.BottomCenter) {
+                HoverIconButton(
+                    icon = if (repeatMode == RepeatMode.ONE) KuroIcons.RepeatOne else KuroIcons.Repeat,
+                    contentDescription = "Chế độ lặp: ${repeatMode.label}",
+                    onClick = onCycleRepeat,
+                    tint = if (repeatMode != RepeatMode.OFF) accentColor else KuroColors.TextSecondary,
+                    hoverTint = if (repeatMode != RepeatMode.OFF) accentColor else KuroColors.TextPrimary,
+                    size = sideSize,
+                    iconSize = 20.dp,
+                )
+                if (repeatMode != RepeatMode.OFF) {
+                    PillDot(color = accentColor, size = 4.dp, modifier = Modifier.padding(bottom = 2.dp))
+                }
+            }
+        }
     }
 }
 
@@ -652,12 +999,13 @@ private fun SeekBar(
     val stableFraction = (positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
     val fraction = draggingFraction ?: stableFraction
     val shownPosition = if (draggingFraction != null) (fraction * duration).toLong() else positionMs
+    val remaining = (durationMs - shownPosition).coerceAtLeast(0L)
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(26.dp)
+                .height(24.dp)
                 .then(
                     if (enabled) {
                         Modifier
@@ -715,7 +1063,6 @@ private fun SeekBar(
                         cornerRadius = radius,
                     )
                 }
-                // Small thumb — no M3 gap/stop indicator.
                 val thumbX = (size.width * fraction).coerceIn(5.dp.toPx(), size.width - 5.dp.toPx())
                 drawCircle(
                     color = Color.White,
@@ -729,13 +1076,13 @@ private fun SeekBar(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = formatDuration(shownPosition.coerceAtLeast(0L)),
+                text = formatPlaybackTime(shownPosition),
                 color = KuroColors.TextSecondary,
                 fontSize = 11.sp,
                 fontFamily = KuroMono,
             )
             Text(
-                text = formatDuration(durationMs.coerceAtLeast(0L)),
+                text = "-${formatPlaybackTime(remaining)}",
                 color = KuroColors.TextSecondary,
                 fontSize = 11.sp,
                 fontFamily = KuroMono,
@@ -744,9 +1091,19 @@ private fun SeekBar(
     }
 }
 
+private fun formatPlaybackTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return "$mins:${secs.toString().padStart(2, '0')}"
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RightPanel(
     modifier: Modifier,
+    compact: Boolean,
+    alignLyricsEnd: Boolean,
     state: PlaybackSnapshot,
     lyrics: LyricsSnapshot,
     lyricsLoading: Boolean,
@@ -778,27 +1135,74 @@ private fun RightPanel(
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(KuroColors.Surface.copy(alpha = 0.82f)),
+            .clip(RoundedCornerShape(if (compact) 14.dp else 0.dp))
+            .background(
+                if (compact) KuroColors.Surface.copy(alpha = 0.32f) else Color.Transparent,
+            ),
     ) {
-        // Header: Lyrics | Queue segmented pill
+        // Header: icon-only Lyrics / Queue tabs + loading/source or queue actions.
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (compact) 8.dp else 2.dp,
+                    end = if (compact) 8.dp else 2.dp,
+                    top = if (compact) 6.dp else 2.dp,
+                    bottom = 4.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            SegmentedControl(
-                options = listOf("Lời bài hát", "Danh sách phát"),
-                selectedIndex = if (showQueueTab) 1 else 0,
-                onSelect = { onSetQueueTab(it == 1) },
-                accent = accentColor,
-            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(KuroColors.Background.copy(alpha = 0.42f))
+                    .padding(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GlyphToggleButton(
+                    icon = KuroIcons.Lyrics,
+                    description = "Lời bài hát",
+                    active = !showQueueTab,
+                    accentColor = accentColor,
+                    onClick = { onSetQueueTab(false) },
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                )
+                GlyphToggleButton(
+                    icon = KuroIcons.Queue,
+                    description = "Danh sách phát",
+                    active = showQueueTab,
+                    accentColor = accentColor,
+                    onClick = { onSetQueueTab(true) },
+                    size = 34.dp,
+                    iconSize = 18.dp,
+                )
+            }
             Spacer(modifier = Modifier.weight(1f))
-            if (lyricsLoading) {
+            if (showQueueTab) {
+                if (queue.isNotEmpty()) {
+                    Text(
+                        text = "${queue.size} bài",
+                        color = KuroColors.TextTertiary,
+                        fontSize = 11.sp,
+                        fontFamily = KuroSans,
+                    )
+                    HoverIconButton(
+                        icon = KuroIcons.Delete,
+                        contentDescription = "Xóa toàn bộ hàng đợi",
+                        onClick = onClearQueue,
+                        tint = KuroColors.TextSecondary,
+                        hoverTint = KuroColors.Danger,
+                        size = 32.dp,
+                        iconSize = 16.dp,
+                    )
+                }
+            } else if (lyricsLoading) {
                 LoadingPill(text = "Đang tìm lời...")
             } else if (isTranslatingLyrics) {
                 LoadingPill(text = "Đang dịch...")
-            } else if (!showQueueTab && lyrics.source.isNotBlank() && lyrics.lines.isNotEmpty()) {
+            } else if (lyrics.source.isNotBlank() && lyrics.lines.isNotEmpty()) {
                 Text(
                     text = lyrics.source,
                     color = KuroColors.TextTertiary,
@@ -811,105 +1215,114 @@ private fun RightPanel(
         }
 
         if (!showQueueTab) {
-            // Pills: Gốc | Phiên âm | Dịch   and   -0.1s | +0.0s | +0.1s
-            Row(
+            // Icon-only lyric toolbar, wrapped neatly on narrow phones.
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(horizontal = if (compact) 8.dp else 2.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(KuroColors.Background.copy(alpha = 0.55f))
-                        .padding(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LyricTierPill(
-                        label = "Gốc",
-                        selected = showOriginal,
-                        enabled = true,
+                ToolGroup {
+                    GlyphToggleButton(
+                        icon = KuroIcons.TextOriginal,
+                        description = if (showOriginal) "Ẩn lời gốc" else "Hiện lời gốc",
+                        active = showOriginal,
                         accentColor = accentColor,
                         onClick = onToggleOriginal,
                     )
-                    LyricTierPill(
-                        label = "Phiên âm",
-                        selected = showTransliteration && hasTransliteration,
-                        enabled = hasTransliteration,
+                    GlyphToggleButton(
+                        icon = KuroIcons.Pronunciation,
+                        description = if (showTransliteration) "Ẩn phiên âm" else "Hiện phiên âm",
+                        active = showTransliteration && hasTransliteration,
                         accentColor = accentColor,
                         onClick = onToggleTransliteration,
+                        enabled = hasTransliteration,
                     )
                     if (canShowTranslation) {
-                        LyricTierPill(
-                            label = "Dịch",
-                            selected = showTranslation && translationAvailable,
-                            enabled = !isTranslatingLyrics,
-                            loading = isTranslatingLyrics,
+                        GlyphToggleButton(
+                            icon = KuroIcons.Translate,
+                            description = if (showTranslation) "Ẩn bản dịch" else "Hiện bản dịch",
+                            active = showTranslation && translationAvailable,
                             accentColor = accentColor,
                             onClick = onToggleTranslation,
+                            enabled = !isTranslatingLyrics,
+                            loading = isTranslatingLyrics,
                         )
                     }
-                    // Font size controls: A- | 100% | A+
-                    PillButton(
-                        text = "A-",
-                        accent = accentColor,
-                        modifier = Modifier.padding(2.dp),
+                }
+
+                ToolGroup {
+                    GlyphToggleButton(
+                        icon = KuroIcons.TextDecrease,
+                        description = "Giảm cỡ chữ lời",
+                        active = false,
+                        accentColor = accentColor,
                         onClick = onDecreaseLyricsFontScale,
                         enabled = lyricsFontScale > 0.75f,
+                        size = 30.dp,
+                        iconSize = 16.dp,
                     )
-                    PillButton(
+                    Text(
                         text = "${(lyricsFontScale * 100).toInt()}%",
-                        accent = accentColor,
-                        modifier = Modifier.padding(2.dp),
-                        onClick = { onSetLyricsFontScale(1.0f) },
+                        color = KuroColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = KuroMono,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { onSetLyricsFontScale(1.0f) }
+                            .padding(horizontal = 5.dp, vertical = 6.dp),
                     )
-                    PillButton(
-                        text = "A+",
-                        accent = accentColor,
-                        modifier = Modifier.padding(2.dp),
+                    GlyphToggleButton(
+                        icon = KuroIcons.TextIncrease,
+                        description = "Tăng cỡ chữ lời",
+                        active = false,
+                        accentColor = accentColor,
                         onClick = onIncreaseLyricsFontScale,
                         enabled = lyricsFontScale < 1.6f,
+                        size = 30.dp,
+                        iconSize = 16.dp,
                     )
                 }
 
                 if (showLyricsOffsetControls) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(KuroColors.Background.copy(alpha = 0.55f))
-                            .padding(2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OffsetPillButton(
-                            label = "-0.1s",
+                    ToolGroup {
+                        GlyphToggleButton(
+                            icon = KuroIcons.Minus,
+                            description = "Giảm lệch lời 0.1 giây",
+                            active = false,
                             accentColor = accentColor,
                             onClick = { onAdjustLyricsOffset(-100L) },
+                            size = 30.dp,
+                            iconSize = 15.dp,
                         )
                         Text(
                             text = formatOffsetLabel(lyrics.offsetMs),
-                            color = KuroColors.TextPrimary,
-                            fontSize = 11.sp,
+                            color = KuroColors.TextSecondary,
+                            fontSize = 10.sp,
                             fontFamily = KuroMono,
                             fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 10.dp),
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 4.dp),
                         )
-                        OffsetPillButton(
-                            label = "+0.1s",
+                        GlyphToggleButton(
+                            icon = KuroIcons.Plus,
+                            description = "Tăng lệch lời 0.1 giây",
+                            active = false,
                             accentColor = accentColor,
                             onClick = { onAdjustLyricsOffset(100L) },
+                            size = 30.dp,
+                            iconSize = 15.dp,
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(if (compact) 4.dp else 2.dp))
         } else {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(2.dp))
         }
-
-        ThinDivider()
 
         if (showQueueTab) {
             QueueTabContent(
@@ -919,10 +1332,13 @@ private fun RightPanel(
                 accentColor = accentColor,
                 onPlayQueueTrack = onPlayQueueTrack,
                 onRemoveFromQueue = onRemoveFromQueue,
-                onClearQueue = onClearQueue,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         } else if (lyricsLoading && lyrics.lines.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -941,13 +1357,16 @@ private fun RightPanel(
                 }
             }
         } else if (lyrics.lines.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = KuroIcons.Translate,
+                        imageVector = KuroIcons.Lyrics,
                         contentDescription = null,
                         tint = KuroColors.TextTertiary,
                         modifier = Modifier.size(36.dp),
@@ -969,17 +1388,23 @@ private fun RightPanel(
                             textAlign = TextAlign.Center,
                         )
                     }
-                    PillButton(
-                        text = "Tải lại lời",
+                    HoverIconButton(
                         icon = KuroIcons.Refresh,
-                        accent = accentColor,
-                        enabled = !lyricsLoading,
+                        contentDescription = "Tải lại lời",
                         onClick = onReloadLyrics,
+                        enabled = !lyricsLoading,
+                        tint = accentColor,
+                        hoverTint = accentColor,
+                        size = 40.dp,
+                        iconSize = 18.dp,
+                        background = KuroColors.Surface.copy(alpha = 0.85f),
                     )
                 }
             }
         } else {
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            BoxWithConstraints(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) {
                 val viewportPx = with(LocalDensity.current) { maxHeight.roundToPx() }
                 LyricsList(
                     lines = lyrics.lines,
@@ -990,6 +1415,8 @@ private fun RightPanel(
                     showTransliteration = showTransliteration && hasTransliteration,
                     showTranslation = showTranslation && canShowTranslation,
                     viewportHeightPx = viewportPx,
+                    compact = compact,
+                    alignEnd = alignLyricsEnd,
                     lyricsFontScale = lyricsFontScale,
                     onSeekTo = onSeekTo,
                 )
@@ -999,84 +1426,42 @@ private fun RightPanel(
 }
 
 @Composable
-private fun LyricTierPill(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean,
-    accentColor: Color,
-    loading: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val source = remember { MutableInteractionSource() }
-    val hovered by source.collectIsHoveredAsState()
-    Box(
+private fun ToolGroup(content: @Composable () -> Unit) {
+    Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(
-                when {
-                    selected -> accentColor.copy(alpha = 0.22f)
-                    hovered && enabled -> KuroColors.Hover
-                    else -> Color.Transparent
-                },
-            )
-            .hoverable(source, enabled = enabled)
-            .clickable(enabled = enabled, interactionSource = source, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
+            .background(KuroColors.Background.copy(alpha = 0.42f))
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(11.dp),
-                    color = accentColor,
-                    strokeWidth = 1.5.dp,
-                )
-            }
-            Text(
-                text = label,
-                color = when {
-                    !enabled -> KuroColors.TextTertiary.copy(alpha = 0.55f)
-                    selected -> accentColor
-                    else -> KuroColors.TextSecondary
-                },
-                fontSize = 12.sp,
-                fontFamily = KuroSans,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-            )
-        }
+        content()
     }
 }
 
 @Composable
-private fun OffsetPillButton(
-    label: String,
+private fun GlyphToggleButton(
+    icon: ImageVector,
+    description: String,
+    active: Boolean,
     accentColor: Color,
     onClick: () -> Unit,
+    enabled: Boolean = true,
+    loading: Boolean = false,
+    size: Dp = 32.dp,
+    iconSize: Dp = 17.dp,
 ) {
-    val source = remember { MutableInteractionSource() }
-    val hovered by source.collectIsHoveredAsState()
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (hovered) KuroColors.Hover else Color.Transparent)
-            .hoverable(source)
-            .clickable(interactionSource = source, indication = null, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = if (hovered) accentColor else KuroColors.TextSecondary,
-            fontSize = 11.sp,
-            fontFamily = KuroMono,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
-    }
+    HoverIconButton(
+        icon = icon,
+        contentDescription = description,
+        onClick = onClick,
+        tint = if (active) accentColor else KuroColors.TextSecondary,
+        hoverTint = if (active) accentColor else KuroColors.TextPrimary,
+        size = size,
+        iconSize = iconSize,
+        enabled = enabled,
+        loading = loading,
+        background = if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent,
+    )
 }
 
 @Composable
@@ -1089,16 +1474,19 @@ private fun LyricsList(
     showTransliteration: Boolean,
     showTranslation: Boolean,
     viewportHeightPx: Int,
+    compact: Boolean,
+    alignEnd: Boolean,
     lyricsFontScale: Float = 1.0f,
     onSeekTo: (Long) -> Unit,
 ) {
     val listState = rememberLazyListState()
     val density = LocalDensity.current
-    val approxLineHeightPx = with(density) { 62.dp.roundToPx() }
+    val approxLineHeightPx = with(density) { (if (compact) 56.dp else 62.dp).roundToPx() }
     val effectivePos = (positionMs + offsetMs).coerceAtLeast(0L)
     val activeIndex = remember(lines, effectivePos) {
         lines.indexOfLast { it.timestampMs <= effectivePos }
     }
+    val textAlign = if (alignEnd) TextAlign.End else TextAlign.Start
 
     LaunchedEffect(activeIndex, lines.size) {
         if (activeIndex in lines.indices) {
@@ -1117,8 +1505,11 @@ private fun LyricsList(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 44.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
+        contentPadding = PaddingValues(
+            horizontal = if (compact) 18.dp else 28.dp,
+            vertical = if (compact) 32.dp else 44.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 18.dp else 22.dp),
     ) {
         itemsIndexed(lines) { index, line ->
             LyricLineRow(
@@ -1127,6 +1518,7 @@ private fun LyricsList(
                 showOriginal = showOriginal,
                 showTransliteration = showTransliteration,
                 showTranslation = showTranslation,
+                textAlign = textAlign,
                 onClick = { onSeekTo(line.timestampMs) },
                 lyricsFontScale = lyricsFontScale,
             )
@@ -1141,6 +1533,7 @@ private fun LyricLineRow(
     showOriginal: Boolean,
     showTransliteration: Boolean,
     showTranslation: Boolean,
+    textAlign: TextAlign,
     onClick: () -> Unit,
     lyricsFontScale: Float = 1.0f,
 ) {
@@ -1176,6 +1569,7 @@ private fun LyricLineRow(
                 lineHeight = (if (isActive) 29.sp else 23.sp) * lyricsFontScale,
                 fontFamily = KuroSans,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                textAlign = textAlign,
                 softWrap = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1188,6 +1582,7 @@ private fun LyricLineRow(
                 lineHeight = (if (isActive) 18.sp else 15.sp) * lyricsFontScale,
                 fontFamily = KuroSans,
                 fontWeight = FontWeight.Normal,
+                textAlign = textAlign,
                 softWrap = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1200,6 +1595,7 @@ private fun LyricLineRow(
                 lineHeight = (if (isActive) 20.sp else 17.sp) * lyricsFontScale,
                 fontFamily = KuroSans,
                 fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
+                textAlign = textAlign,
                 softWrap = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1215,10 +1611,10 @@ private fun QueueTabContent(
     accentColor: Color,
     onPlayQueueTrack: (TrackModel) -> Unit,
     onRemoveFromQueue: (TrackModel) -> Unit,
-    onClearQueue: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     if (queue.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Box(modifier = modifier.padding(24.dp), contentAlignment = Alignment.Center) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1248,94 +1644,74 @@ private fun QueueTabContent(
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 14.dp, top = 8.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Hàng đợi • ${queue.size} bài",
-                color = KuroColors.TextSecondary,
-                fontSize = 12.sp,
-                fontFamily = KuroSans,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
-            PillButton(
-                text = "Xóa hết",
-                onClick = onClearQueue,
-                mono = false,
-            )
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-        ) {
-            itemsIndexed(queue, key = { index, track -> "${track.path}#$index" }) { index, track ->
-                val isActive = track.path == activeTrackPath
-                HoverRowLayout(
-                    onClick = { onPlayQueueTrack(track) },
-                    corner = 8.dp,
-                    modifier = Modifier.height(54.dp),
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        itemsIndexed(queue, key = { index, track -> "${track.path}#$index" }) { index, track ->
+            val isActive = track.path == activeTrackPath
+            HoverRowLayout(
+                onClick = { onPlayQueueTrack(track) },
+                corner = 8.dp,
+                modifier = Modifier.height(54.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(modifier = Modifier.width(20.dp), contentAlignment = Alignment.Center) {
-                            if (isActive) {
-                                Icon(
-                                    imageVector = if (isPlaying) KuroIcons.Volume else KuroIcons.Pause,
-                                    contentDescription = "Đang phát",
-                                    tint = accentColor,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            } else {
-                                Text(
-                                    text = "${index + 1}",
-                                    color = KuroColors.TextTertiary,
-                                    fontSize = 11.sp,
-                                    fontFamily = KuroMono,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                        TrackCoverThumb(track = track, modifier = Modifier.size(36.dp), corner = 6.dp)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = track.title,
-                                color = if (isActive) accentColor else KuroColors.TextPrimary,
-                                fontSize = 13.sp,
-                                fontFamily = KuroSans,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                    Box(modifier = Modifier.width(20.dp), contentAlignment = Alignment.Center) {
+                        if (isActive) {
+                            Icon(
+                                imageVector = if (isPlaying) KuroIcons.Volume else KuroIcons.Pause,
+                                contentDescription = "Đang phát",
+                                tint = accentColor,
+                                modifier = Modifier.size(14.dp),
                             )
+                        } else {
                             Text(
-                                text = track.artist,
-                                color = KuroColors.TextSecondary,
+                                text = "${index + 1}",
+                                color = KuroColors.TextTertiary,
                                 fontSize = 11.sp,
-                                fontFamily = KuroSans,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = KuroMono,
+                                textAlign = TextAlign.Center,
                             )
                         }
+                    }
+                    TrackCoverThumb(track = track, modifier = Modifier.size(36.dp), corner = 6.dp)
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = formatDuration(track.durationMs),
+                            text = track.title,
+                            color = if (isActive) accentColor else KuroColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontFamily = KuroSans,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = track.artist,
                             color = KuroColors.TextSecondary,
                             fontSize = 11.sp,
-                            fontFamily = KuroMono,
+                            fontFamily = KuroSans,
                             maxLines = 1,
-                        )
-                        HoverIconButton(
-                            icon = KuroIcons.Close,
-                            contentDescription = "Xóa khỏi hàng đợi",
-                            onClick = { onRemoveFromQueue(track) },
-                            size = 28.dp,
-                            iconSize = 13.dp,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    Text(
+                        text = formatDuration(track.durationMs),
+                        color = KuroColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = KuroMono,
+                        maxLines = 1,
+                    )
+                    HoverIconButton(
+                        icon = KuroIcons.Close,
+                        contentDescription = "Xóa khỏi hàng đợi",
+                        onClick = { onRemoveFromQueue(track) },
+                        size = 28.dp,
+                        iconSize = 13.dp,
+                    )
                 }
             }
         }

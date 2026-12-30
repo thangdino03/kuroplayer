@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -228,6 +229,7 @@ fun HoverIconButton(
     enabled: Boolean = true,
     background: Color? = null,
     circle: Boolean = true,
+    loading: Boolean = false,
 ) {
     val shape = if (circle) CircleShape else RoundedCornerShape(10.dp)
     val source = remember { MutableInteractionSource() }
@@ -248,16 +250,24 @@ fun HoverIconButton(
             .clickable(enabled = enabled, interactionSource = source, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = when {
-                !enabled -> KuroColors.TextTertiary.copy(alpha = 0.4f)
-                hovered -> hoverTint
-                else -> tint
-            },
-            modifier = Modifier.size(iconSize),
-        )
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(iconSize),
+                color = if (enabled) tint else KuroColors.TextTertiary.copy(alpha = 0.4f),
+                strokeWidth = 1.6.dp,
+            )
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = when {
+                    !enabled -> KuroColors.TextTertiary.copy(alpha = 0.4f)
+                    hovered -> hoverTint
+                    else -> tint
+                },
+                modifier = Modifier.size(iconSize),
+            )
+        }
     }
 }
 
