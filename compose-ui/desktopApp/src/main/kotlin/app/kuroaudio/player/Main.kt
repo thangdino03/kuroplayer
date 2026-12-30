@@ -26,6 +26,7 @@ import java.awt.Point
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
+import javax.imageio.ImageIO
 
 fun main() {
     val dbPath = defaultLibraryDbPath()
@@ -92,6 +93,12 @@ fun main() {
             },
         ) {
             DisposableEffect(window) {
+                runCatching {
+                    val iconStream = Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png")
+                    if (iconStream != null) {
+                        iconStream.use { window.iconImage = ImageIO.read(it) }
+                    }
+                }
                 window.minimumSize = Dimension(960, 640)
                 val maxBounds = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
                 if (window.width < 960 || window.height < 640) {
