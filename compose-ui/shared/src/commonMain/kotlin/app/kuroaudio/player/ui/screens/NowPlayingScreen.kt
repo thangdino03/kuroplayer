@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -161,6 +162,40 @@ fun NowPlayingScreen(
     // scopes recompose each tick; the rest of the Now Playing layout is skipped.
     val latestPosition = rememberUpdatedState(state.positionMs)
     val positionProvider: () -> Long = remember { { latestPosition.value } }
+    var showCoverFocus by remember { mutableStateOf(false) }
+
+    if (showCoverFocus) {
+        CoverFocusScreen(
+            state = state,
+            coverBitmap = coverBitmap,
+            accentColor = accentColor,
+            vuMeterEnabled = vuMeterEnabled,
+            isFullscreen = isFullscreen,
+            onDismiss = { showCoverFocus = false },
+            onTogglePlayPause = onTogglePlayPause,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onSeekTo = onSeekTo,
+            onOpenLyrics = {
+                showCoverFocus = false
+                onOpenFullLyrics()
+            },
+            onOpenOutput = {
+                showCoverFocus = false
+                onOpenSettings()
+            },
+            onOpenQueue = {
+                showCoverFocus = false
+                onOpenQueueTab()
+            },
+            onToggleVuMeter = onToggleVuMeter,
+            onOpenEq = onOpenEq,
+            onOpenSettings = onOpenSettings,
+            onToggleFullscreen = onToggleFullscreen,
+            modifier = modifier,
+        )
+        return
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isNarrowTop = maxWidth < 600.dp
@@ -177,6 +212,7 @@ fun NowPlayingScreen(
                 isFullscreen = isFullscreen,
                 accentColor = accentColor,
                 onBack = onBack,
+                onOpenCoverFocus = { showCoverFocus = true },
                 onToggleVuMeter = onToggleVuMeter,
                 onOpenEq = onOpenEq,
                 onOpenSettings = onOpenSettings,
@@ -405,6 +441,7 @@ private fun PlayerTopBar(
     isFullscreen: Boolean,
     accentColor: Color,
     onBack: () -> Unit,
+    onOpenCoverFocus: () -> Unit,
     onToggleVuMeter: () -> Unit,
     onOpenEq: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -414,8 +451,8 @@ private fun PlayerTopBar(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (compactHeader) Modifier.statusBarsPadding() else Modifier)
-            .height(if (compactHeader) 54.dp else 44.dp)
-            .padding(horizontal = 10.dp),
+            .heightIn(min = if (compactHeader) 56.dp else 44.dp)
+            .padding(horizontal = 10.dp, vertical = if (compactHeader) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -427,56 +464,66 @@ private fun PlayerTopBar(
             onClick = onBack,
         )
         if (compactHeader) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(KuroColors.SurfaceElevated),
-                contentAlignment = Alignment.Center,
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenCoverFocus)
+                    .padding(vertical = 2.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (coverBitmap != null) {
-                    Image(
-                        bitmap = coverBitmap,
-                        contentDescription = track?.title ?: "Ảnh bìa",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(KuroColors.SurfaceElevated),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (coverBitmap != null) {
+                        Image(
+                            bitmap = coverBitmap,
+                            contentDescription = track?.title ?: "Ảnh bìa",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = KuroIcons.MusicNote,
+                            contentDescription = null,
+                            tint = KuroColors.TextTertiary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    Text(
+                        text = track?.title ?: "Chưa phát bài nào",
+                        color = KuroColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontFamily = KuroSans,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                } else {
-                    Icon(
-                        imageVector = KuroIcons.MusicNote,
-                        contentDescription = null,
-                        tint = KuroColors.TextTertiary,
-                        modifier = Modifier.size(18.dp),
+                    Text(
+                        text = if (track != null) {
+                            val artist = track.artist.ifBlank { "Không rõ nghệ sĩ" }
+                            val album = track.album.ifBlank { "Không rõ album" }
+                            "$artist • $album"
+                        } else {
+                            "Chọn một bài hát trong thư viện"
+                        },
+                        color = KuroColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = KuroSans,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp),
-            ) {
-                Text(
-                    text = track?.title ?: "Chưa phát bài nào",
-                    color = KuroColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontFamily = KuroSans,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (track != null) {
-                        val artist = track.artist.ifBlank { "Không rõ nghệ sĩ" }
-                        val album = track.album.ifBlank { "Không rõ album" }
-                        "$artist • $album"
-                    } else {
-                        "Chọn một bài hát trong thư viện"
-                    },
-                    color = KuroColors.TextSecondary,
-                    fontSize = 11.sp,
-                    fontFamily = KuroSans,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         } else {
             Spacer(modifier = Modifier.weight(1f))
@@ -494,7 +541,7 @@ private fun PlayerTopBar(
 }
 
 @Composable
-private fun NowPlayingOverflowMenu(
+internal fun NowPlayingOverflowMenu(
     vuMeterEnabled: Boolean,
     isFullscreen: Boolean,
     accentColor: Color,
