@@ -247,6 +247,9 @@ fun NowPlayingScreen(
                 }
 
                 compactLandscape -> {
+                    // Read BoxWithConstraints' maxWidth before entering the Row scope:
+                    // RowScope's DSL marker hides the outer constraints receiver inside Row.
+                    val leftWidth = (maxWidth * 0.42f).coerceIn(250.dp, 320.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -255,7 +258,7 @@ fun NowPlayingScreen(
                     ) {
                         Column(
                             modifier = Modifier
-                                .width((maxWidth * 0.42f).coerceIn(250.dp, 320.dp))
+                                .width(leftWidth)
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
