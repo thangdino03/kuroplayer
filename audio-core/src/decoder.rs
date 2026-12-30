@@ -5,7 +5,7 @@
 //! Native DSD (.dsf/.dff) decoding is implemented in pure Rust (no ffmpeg.exe required):
 //! - DSF: `DSD ` / `fmt ` / `data` chunks, LSB-first bits, block-interleaved channels
 //! - DFF: big-endian `FRM8` -> `DSD ` -> `FSTR`/`PROP` (`FS  `, `CHNL`, `CMPR`) + `DSD ` data, MSB-first
-//! - DSD-to-PCM: 8-bit LUT + 3-stage CIC/FIR decimator to 88.2/176.4 kHz f32 with +4 dB gain
+//! - DSD-to-PCM: full-rate 5th-order CIC (decimate by 8 bits/byte) + polyphase FIR decimator to 88.2/176.4 kHz f32 with +4 dB gain
 //! - DoP v1.1 packing (`0x05`/`0xFA`) for Exclusive / Direct USB output
 
 use std::fs::File;
@@ -361,14 +361,59 @@ fn convert_audio_buffer(
 // Native DSD (DSF / DFF) decoder
 // ---------------------------------------------------------------------------
 
-/// 8-bit DSD LUT: converts one 8-bit DSD byte into the average of its 8 ±1 bits.
-fn dsd_lut8() -> [f32; 256] {
-    let mut lut = [0.0f32; 256];
-    for (i, slot) in lut.iter_mut().enumerate() {
-        let ones = (i as u8).count_ones() as f32;
-        *slot = (ones * 2.0 - 8.0) / 8.0;
+/// Full-rate DSD bit stage: 5th-order CIC low-pass, decimating by 8 (one byte = 8 bits).
+///
+/// Averaging 8 bits with a plain boxcar LUT (the old approach) has only first-order
+/// sinc nulls: shaped DSD ultrasonic noise around 352.8 kHz ± 20 kHz wraps around the
+/// null with just ~25-30 dB of rejection and aliases straight into the audible 0-20 kHz
+/// band, causing constant hiss ("sôi") on DSF/DFF playback. A 5th-order CIC with R = 8
+/// raises those nulls to the 5th power, rejecting the wrapped noise by > 95 dB in the
+/// audio band while costing only 5 integer adds per DSD bit (no multiplies).
+/// A small sinc^5 droop (-0.27 dB at 20 kHz) is inaudible.
+struct DsdBitCic {
+    integ: [i32; 5],
+    comb: [i32; 5],
+}
+
+impl DsdBitCic {
+    /// R^ORDER for R = 8, ORDER = 5.
+    const GAIN: f32 = 32_768.0;
+
+    fn new() -> Self {
+        Self {
+            integ: [0; 5],
+            comb: [0; 5],
+        }
     }
-    lut
+
+    fn reset(&mut self) {
+        self.integ = [0; 5];
+        self.comb = [0; 5];
+    }
+
+    /// Feeds 8 DSD bits (one byte) in time order and returns one filtered sample.
+    /// `msb_first` is true for DFF (MSB = oldest bit) and false for DSF (LSB = oldest bit).
+    #[inline]
+    fn push_byte(&mut self, byte: u8, msb_first: bool) -> f32 {
+        for i in 0..8u32 {
+            let shift = if msb_first { 7 - i } else { i };
+            let bit = ((byte >> shift) & 1) as i32;
+            let sample = bit * 2 - 1; // 0 -> -1.0, 1 -> +1.0
+            // Wrapping two's-complement integrators; the comb section below cancels the growth.
+            self.integ[0] = self.integ[0].wrapping_add(sample);
+            self.integ[1] = self.integ[1].wrapping_add(self.integ[0]);
+            self.integ[2] = self.integ[2].wrapping_add(self.integ[1]);
+            self.integ[3] = self.integ[3].wrapping_add(self.integ[2]);
+            self.integ[4] = self.integ[4].wrapping_add(self.integ[3]);
+        }
+        let mut d = self.integ[4];
+        for c in self.comb.iter_mut() {
+            let out = d.wrapping_sub(*c);
+            *c = d;
+            d = out;
+        }
+        d as f32 / Self::GAIN
+    }
 }
 
 #[inline]
@@ -376,8 +421,9 @@ fn reverse_bits_u8(b: u8) -> u8 {
     b.reverse_bits()
 }
 
-/// Symmetric 192-tap Blackman-Harris windowed-sinc polyphase FIR low-pass decimator.
-/// Attenuates DSD ultrasonic quantization noise (> 24-30 kHz) by > 92 dB.
+/// Symmetric Blackman-Harris windowed-sinc FIR low-pass decimator (runs after the
+/// bit-level CIC). Cutoff is 0.40 of the output sample rate with a transition band
+/// that reaches the Blackman-Harris > 92 dB stopband by the output Nyquist (0.5).
 struct CicDecimator {
     coeffs: Vec<f32>,
     delay: Vec<f32>,
@@ -390,7 +436,7 @@ impl CicDecimator {
     fn new(k: usize) -> Self {
         let k = k.max(1);
         let num_taps = (k * 48).clamp(128, 256);
-        let coeffs = design_blackman_harris_lpf(num_taps, 0.42 / k as f64);
+        let coeffs = design_blackman_harris_lpf(num_taps, 0.40 / k as f64);
         Self {
             coeffs,
             delay: vec![0.0; num_taps],
@@ -486,7 +532,7 @@ pub struct DsdDecoder {
     output_rate_hz: u32,
     cic_k: usize,
     cic: Vec<CicDecimator>,
-    lut: [f32; 256],
+    bit_cic: Vec<DsdBitCic>,
     frame_index_out: u64,
     channels_buf: Vec<Vec<u8>>,
 }
@@ -595,7 +641,7 @@ impl DsdDecoder {
             output_rate_hz,
             cic_k,
             cic: (0..ch).map(|_| CicDecimator::new(cic_k)).collect(),
-            lut: dsd_lut8(),
+            bit_cic: (0..ch).map(|_| DsdBitCic::new()).collect(),
             frame_index_out: 0,
             channels_buf: (0..ch).map(|_| Vec::new()).collect(),
         };
@@ -627,6 +673,9 @@ impl DsdDecoder {
 
     fn reset_filters(&mut self) {
         for c in self.cic.iter_mut() {
+            c.reset();
+        }
+        for c in self.bit_cic.iter_mut() {
             c.reset();
         }
     }
@@ -777,12 +826,18 @@ impl DsdDecoder {
         let mut out = vec![0.0f32; groups * ch];
         // Gain +4.08 dB compensates for DSD-to-PCM decimation loss.
         const GAIN: f32 = 1.6;
+        let msb_first = matches!(
+            self.container,
+            DsdContainer::Dff { msb_first: true, .. }
+        );
         for c in 0..ch {
             let bytes = &self.channels_buf[c];
             let mut out_frame = 0usize;
             let mut produced: Vec<f32> = Vec::with_capacity(groups);
             for &b in bytes.iter() {
-                if let Some(v) = self.cic[c].push(self.lut[b as usize]) {
+                // Raw 1-bit DSD -> full-rate CIC low-pass, decimated by 8 to the LUT rate.
+                let filtered = self.bit_cic[c].push_byte(b, msb_first);
+                if let Some(v) = self.cic[c].push(filtered) {
                     produced.push((v * GAIN).clamp(-1.0, 1.0));
                 }
             }
