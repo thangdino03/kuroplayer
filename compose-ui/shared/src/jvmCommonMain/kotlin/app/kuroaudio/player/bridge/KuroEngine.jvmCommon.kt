@@ -17,6 +17,8 @@ import app.kuroaudio.player.uniffi.getEqState
 import app.kuroaudio.player.uniffi.getFolders
 import app.kuroaudio.player.uniffi.getLibraryTracks
 import app.kuroaudio.player.uniffi.getLyrics
+import app.kuroaudio.player.uniffi.getLyricsForSource
+import app.kuroaudio.player.uniffi.getLyricsSources
 import app.kuroaudio.player.uniffi.getOutputDevices
 import app.kuroaudio.player.uniffi.getOutputSettings
 import app.kuroaudio.player.uniffi.getPlaybackState

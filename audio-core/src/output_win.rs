@@ -792,34 +792,6 @@ mod imp {
         }
     }
 
-    fn build_pcm_extensible(sample_rate: u32, channels: u16, bits: u16) -> WAVEFORMATEXTENSIBLE {
-        let container_bits = if bits == 24 { 32 } else { bits };
-        let block_align = channels * (container_bits / 8);
-        let avg_bytes = sample_rate * block_align as u32;
-        let channel_mask = match channels {
-            1 => 0x4,
-            _ => 0x3,
-        };
-
-        WAVEFORMATEXTENSIBLE {
-            Format: WAVEFORMATEX {
-                wFormatTag: WAVE_FORMAT_EXTENSIBLE_TAG,
-                nChannels: channels,
-                nSamplesPerSec: sample_rate,
-                nAvgBytesPerSec: avg_bytes,
-                nBlockAlign: block_align,
-                wBitsPerSample: container_bits,
-                cbSize: (std::mem::size_of::<WAVEFORMATEXTENSIBLE>()
-                    - std::mem::size_of::<WAVEFORMATEX>()) as u16,
-            },
-            Samples: WAVEFORMATEXTENSIBLE_0 {
-                wValidBitsPerSample: bits,
-            },
-            dwChannelMask: channel_mask,
-            SubFormat: SUBTYPE_PCM,
-        }
-    }
-
     fn build_pcm_extensible_container(
         sample_rate: u32,
         channels: u16,
