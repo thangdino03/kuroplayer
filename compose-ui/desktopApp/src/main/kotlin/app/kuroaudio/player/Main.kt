@@ -22,7 +22,9 @@ import app.kuroaudio.player.ui.theme.KuroWindowBridge
 import app.kuroaudio.player.ui.theme.isWindowsPlatform
 import java.awt.Dimension
 import java.awt.GraphicsEnvironment
+import java.awt.MouseInfo
 import java.awt.Point
+import java.awt.Rectangle
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -128,11 +130,41 @@ fun main() {
                 }
             }
             KuroWindowBridge.close = { exitApplication() }
-            KuroWindowBridge.dragBy = { dx, dy ->
+            var dragStartMouse: Point? = null
+            var dragStartWin: Point? = null
+            var lastDragAtNs = 0L
+            KuroWindowBridge.dragBy = { _, _ ->
                 runCatching {
                     if (windowState.placement == WindowPlacement.Floating) {
-                        val loc = window.location
-                        window.location = Point(loc.x + dx.toInt(), loc.y + dy.toInt())
+                        val now = System.nanoTime()
+                        val curMouse = MouseInfo.getPointerInfo()?.location
+                        if (curMouse != null) {
+                            if (dragStartMouse == null || dragStartWin == null || (now - lastDragAtNs) > 150_000_000L) {
+                                dragStartMouse = curMouse
+                                dragStartWin = window.location
+                            }
+                            lastDragAtNs = now
+                            val startM = dragStartMouse!!
+                            val startW = dragStartWin!!
+                            val rawX = startW.x + (curMouse.x - startM.x)
+                            val rawY = startW.y + (curMouse.y - startM.y)
+                            val screens = GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices
+                            val unionBounds = screens.fold(Rectangle()) { acc, dev ->
+                                val b = dev.defaultConfiguration.bounds
+                                if (acc.isEmpty) Rectangle(b) else acc.union(b)
+                            }
+                            val (clampedX, clampedY) = if (!unionBounds.isEmpty) {
+                                val minX = unionBounds.x - window.width + 120
+                                val maxX = unionBounds.x + unionBounds.width - 120
+                                val minY = unionBounds.y
+                                val maxY = unionBounds.y + unionBounds.height - 40
+                                rawX.coerceIn(minX, maxX.coerceAtLeast(minX)) to
+                                    rawY.coerceIn(minY, maxY.coerceAtLeast(minY))
+                            } else {
+                                rawX to rawY
+                            }
+                            window.setLocation(clampedX, clampedY)
+                        }
                     }
                 }
             }

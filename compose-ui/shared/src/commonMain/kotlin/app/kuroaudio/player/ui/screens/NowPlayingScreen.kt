@@ -599,6 +599,21 @@ private fun PlayerTopBar(
             onOpenEq = onOpenEq,
             onOpenSettings = onOpenSettings,
             onToggleFullscreen = onToggleFullscreen,
+            showLyricsGroup = true,
+            showOriginal = showOriginal,
+            showTransliteration = showTransliteration,
+            showTranslation = showTranslation,
+            canShowTranslation = canShowTranslation,
+            hasTransliteration = hasTransliteration,
+            onToggleOriginal = onToggleOriginal,
+            onToggleTransliteration = onToggleTransliteration,
+            onToggleTranslation = onToggleTranslation,
+            onDecreaseLyricsFontScale = onDecreaseLyricsFontScale,
+            onIncreaseLyricsFontScale = onIncreaseLyricsFontScale,
+            lyricsSources = lyricsSources,
+            selectedLyricsSourceId = selectedLyricsSourceId,
+            onSelectLyricsSource = onSelectLyricsSource,
+            onOpenFullLyrics = onOpenFullLyrics,
         )
     }
 }
@@ -612,21 +627,81 @@ internal fun NowPlayingOverflowMenu(
     onOpenEq: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleFullscreen: () -> Unit,
+    showLyricsGroup: Boolean = false,
+    showOriginal: Boolean = true,
+    showTransliteration: Boolean = true,
+    showTranslation: Boolean = false,
+    canShowTranslation: Boolean = false,
+    hasTransliteration: Boolean = false,
+    onToggleOriginal: (() -> Unit)? = null,
+    onToggleTransliteration: (() -> Unit)? = null,
+    onToggleTranslation: (() -> Unit)? = null,
+    onDecreaseLyricsFontScale: (() -> Unit)? = null,
+    onIncreaseLyricsFontScale: (() -> Unit)? = null,
+    lyricsSources: List<app.kuroaudio.player.bridge.LyricsSourceModel> = emptyList(),
+    selectedLyricsSourceId: String = "auto",
+    onSelectLyricsSource: ((String) -> Unit)? = null,
+    onOpenFullLyrics: (() -> Unit)? = null,
 ) {
     var showMenu by remember { mutableStateOf(false) }
+    var showSourcePicker by remember { mutableStateOf(false) }
     Box {
         TopBarIcon(
             icon = KuroIcons.More,
             description = "Tùy chọn khác",
             active = showMenu,
             accentColor = accentColor,
-            onClick = { showMenu = true },
+            onClick = {
+                showSourcePicker = false
+                showMenu = true
+            },
         )
         DropdownMenu(
             expanded = showMenu,
-            onDismissRequest = { showMenu = false },
+            onDismissRequest = {
+                showMenu = false
+                showSourcePicker = false
+            },
             modifier = Modifier.background(KuroColors.SurfaceElevated),
         ) {
+            if (showSourcePicker) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "← Quay lại",
+                            color = KuroColors.TextPrimary,
+                            fontFamily = KuroSans,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    },
+                    onClick = { showSourcePicker = false },
+                )
+                androidx.compose.material3.HorizontalDivider(
+                    color = KuroColors.BorderSubtle,
+                    thickness = 1.dp,
+                )
+                lyricsSources.forEach { src ->
+                    val isSelected = src.id == selectedLyricsSourceId
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = src.label,
+                                color = if (isSelected) accentColor else KuroColors.TextPrimary,
+                                fontFamily = KuroSans,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        },
+                        onClick = {
+                            showSourcePicker = false
+                            showMenu = false
+                            onSelectLyricsSource?.invoke(src.id)
+                        },
+                    )
+                }
+                return@DropdownMenu
+            }
             DropdownMenuItem(
                 text = {
                     Text(
@@ -715,6 +790,102 @@ internal fun NowPlayingOverflowMenu(
                     onToggleFullscreen()
                 },
             )
+            if (showLyricsGroup) {
+                androidx.compose.material3.HorizontalDivider(
+                    color = KuroColors.BorderSubtle,
+                    thickness = 1.dp,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LyricLayerPill(
+                        label = "A",
+                        active = showOriginal,
+                        accentColor = accentColor,
+                        onClick = { onToggleOriginal?.invoke() },
+                    )
+                    if (hasTransliteration) {
+                        LyricLayerPill(
+                            label = "Aa",
+                            active = showTransliteration,
+                            accentColor = accentColor,
+                            onClick = { onToggleTransliteration?.invoke() },
+                        )
+                    }
+                    if (canShowTranslation) {
+                        LyricLayerPill(
+                            label = "文A",
+                            active = showTranslation,
+                            accentColor = accentColor,
+                            onClick = { onToggleTranslation?.invoke() },
+                        )
+                    }
+                }
+                if (onDecreaseLyricsFontScale != null && onIncreaseLyricsFontScale != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Cỡ chữ",
+                            color = KuroColors.TextSecondary,
+                            fontFamily = KuroSans,
+                            fontSize = 12.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LyricLayerPill(
+                                label = "A-",
+                                active = false,
+                                accentColor = accentColor,
+                                onClick = onDecreaseLyricsFontScale,
+                            )
+                            LyricLayerPill(
+                                label = "A+",
+                                active = false,
+                                accentColor = accentColor,
+                                onClick = onIncreaseLyricsFontScale,
+                            )
+                        }
+                    }
+                }
+                if (lyricsSources.isNotEmpty() && onSelectLyricsSource != null) {
+                    val currentLabel = lyricsSources.firstOrNull { it.id == selectedLyricsSourceId }?.label ?: "Tự động"
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Nguồn lời: $currentLabel ›",
+                                color = KuroColors.TextPrimary,
+                                fontFamily = KuroSans,
+                                fontSize = 13.sp,
+                            )
+                        },
+                        onClick = { showSourcePicker = true },
+                    )
+                }
+                if (onOpenFullLyrics != null) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = "Mở rộng lời bài hát",
+                                color = KuroColors.TextPrimary,
+                                fontFamily = KuroSans,
+                                fontSize = 13.sp,
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onOpenFullLyrics()
+                        },
+                    )
+                }
+            }
         }
     }
 }
