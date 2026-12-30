@@ -62,6 +62,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -295,6 +299,7 @@ fun NowPlayingScreen(
                     ) {
                         DesktopPlayerLeftPane(
                             modifier = Modifier.width(leftWidth).fillMaxHeight(),
+                            centered = rightPanelMode == RightPanelMode.NONE,
                             bitPerfectLevel = state.bitPerfectLevel,
                             durationMs = state.durationMs,
                             position = positionProvider,
@@ -781,6 +786,7 @@ private fun CoverArt(
 @Composable
 private fun DesktopPlayerLeftPane(
     modifier: Modifier,
+    centered: Boolean = false,
     bitPerfectLevel: BitPerfectLevel,
     durationMs: Long,
     position: () -> Long,
@@ -809,16 +815,16 @@ private fun DesktopPlayerLeftPane(
 ) {
     Column(
         modifier = modifier,
-        horizontalAlignment = Alignment.Start,
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f, fill = true)
                 .fillMaxWidth(),
-            contentAlignment = Alignment.CenterStart,
+            contentAlignment = if (centered) Alignment.Center else Alignment.CenterStart,
         ) {
-            val coverSize = minOf(maxWidth, maxHeight).coerceIn(96.dp, 380.dp)
+            val coverSize = minOf(maxWidth, maxHeight).coerceIn(96.dp, if (centered) 420.dp else 380.dp)
             CoverArt(
                 bitmap = coverBitmap,
                 title = track?.title,
@@ -1236,10 +1242,11 @@ private fun TransportControls(
     lyricsActive: Boolean = false,
     onToggleLyrics: () -> Unit = {},
 ) {
-    val sideSize = if (compact) 40.dp else 42.dp
-    val navSize = 46.dp
-    val playSize = if (compact) 60.dp else 62.dp
-    val rowSpacing = if (compact) 10.dp else 14.dp
+    val hasExtraButtons = showQueueButton || showLyricsButton
+    val sideSize = if (hasExtraButtons) (if (compact) 34.dp else 36.dp) else (if (compact) 40.dp else 42.dp)
+    val navSize = if (hasExtraButtons) 40.dp else 46.dp
+    val playSize = if (hasExtraButtons) (if (compact) 54.dp else 56.dp) else (if (compact) 60.dp else 62.dp)
+    val rowSpacing = if (hasExtraButtons) (if (compact) 4.dp else 6.dp) else (if (compact) 10.dp else 14.dp)
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -1646,9 +1653,6 @@ private fun RightPanel(
                     }
                 }
             }
-            val hasLyricsStatus = lyricsLoading || isTranslatingLyrics ||
-                (lyrics.source.isNotBlank() && lyrics.lines.isNotEmpty())
-
             if (compact) {
                 FlowRow(
                     modifier = Modifier
@@ -1684,34 +1688,8 @@ private fun RightPanel(
                         }
                     }
                 }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    LyricsTabPill(
-                        showQueueTab = false,
-                        accentColor = accentColor,
-                        onSetQueueTab = onSetQueueTab,
-                        buttonSize = 30.dp,
-                        iconSize = 16.dp,
-                    )
-                    lyricsTools()
-                    Spacer(modifier = Modifier.weight(1f))
-                    LyricsSourceSwitcherButton(
-                        sources = lyricsSources,
-                        selectedSourceId = selectedLyricsSourceId,
-                        matchedSourceLabel = lyrics.source,
-                        accentColor = accentColor,
-                        onSelectSource = onSelectLyricsSource,
-                    )
-                    LyricsExpandButton(accentColor = accentColor, onClick = onOpenFullLyrics)
-                }
+                Spacer(modifier = Modifier.height(2.dp))
             }
-            Spacer(modifier = Modifier.height(2.dp))
         }
 
         if (showQueueTab) {
@@ -2210,14 +2188,19 @@ internal fun LyricsSourceSwitcherButton(
     matchedSourceLabel: String,
     accentColor: Color,
     onSelectSource: (String) -> Unit,
+    onExpandedChange: (Boolean) -> Unit = {},
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val setExpanded: (Boolean) -> Unit = { v ->
+        expanded = v
+        onExpandedChange(v)
+    }
     val activeTint = if (selectedSourceId != "auto") accentColor else KuroColors.TextSecondary
     Box {
         HoverIconButton(
             icon = KuroIcons.Lyrics,
             contentDescription = "Đổi nguồn lời bài hát",
-            onClick = { expanded = true },
+            onClick = { setExpanded(true) },
             tint = activeTint,
             hoverTint = KuroColors.TextPrimary,
             size = 30.dp,
@@ -2225,7 +2208,7 @@ internal fun LyricsSourceSwitcherButton(
         )
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false },
+            onDismissRequest = { setExpanded(false) },
             containerColor = KuroColors.SurfaceElevated,
         ) {
             sources.forEach { src ->
@@ -2246,7 +2229,7 @@ internal fun LyricsSourceSwitcherButton(
                         )
                     },
                     onClick = {
-                        expanded = false
+                        setExpanded(false)
                         onSelectSource(src.id)
                     },
                 )
