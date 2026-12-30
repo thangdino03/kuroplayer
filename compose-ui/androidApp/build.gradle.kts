@@ -29,5 +29,6 @@ android {
 
 dependencies {
     implementation(project(":shared"))
+    implementation(compose.foundation)
     implementation(libs.androidx.activity.compose)
 }
