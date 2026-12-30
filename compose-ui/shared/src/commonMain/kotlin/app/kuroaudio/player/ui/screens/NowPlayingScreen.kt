@@ -40,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,6 +147,10 @@ fun NowPlayingScreen(
     val hasTransliteration = remember(lyrics.lines) {
         lyrics.lines.any { it.transliteration.isNotBlank() && it.transliteration != it.original }
     }
+    // Position ticks are read through a stable provider so only the SeekBar and LyricsList
+    // scopes recompose each tick; the rest of the Now Playing layout is skipped.
+    val latestPosition = rememberUpdatedState(state.positionMs)
+    val positionProvider: () -> Long = remember { { latestPosition.value } }
 
     Column(modifier = modifier.fillMaxSize()) {
         PlayerTopBar(
@@ -173,7 +178,9 @@ fun NowPlayingScreen(
                     modifier = panelModifier,
                     compact = compact,
                     alignLyricsEnd = alignEnd,
-                    state = state,
+                    position = positionProvider,
+                    activeTrackPath = state.currentTrack?.path,
+                    isPlaying = isPlaying,
                     lyrics = lyrics,
                     lyricsLoading = lyricsLoading,
                     isTranslatingLyrics = isTranslatingLyrics,
@@ -215,7 +222,9 @@ fun NowPlayingScreen(
                     ) {
                         DesktopPlayerLeftPane(
                             modifier = Modifier.width(leftWidth).fillMaxHeight(),
-                            state = state,
+                            bitPerfectLevel = state.bitPerfectLevel,
+                            durationMs = state.durationMs,
+                            position = positionProvider,
                             track = track,
                             coverBitmap = coverBitmap,
                             accentColor = accentColor,
@@ -259,7 +268,7 @@ fun NowPlayingScreen(
                             if (track != null) {
                                 AudioQualityInfo(
                                     track = track,
-                                    state = state,
+                                    bitPerfectLevel = state.bitPerfectLevel,
                                     exclusive = audioOutputExclusive,
                                     accentColor = accentColor,
                                     onToggleExclusive = { onSetExclusive(!audioOutputExclusive) },
@@ -268,7 +277,7 @@ fun NowPlayingScreen(
                                 )
                             }
                             SeekBar(
-                                positionMs = state.positionMs,
+                                position = positionProvider,
                                 durationMs = if (state.durationMs > 0) state.durationMs else (track?.durationMs ?: 0L),
                                 accentColor = accentColor,
                                 enabled = track != null,
@@ -308,7 +317,9 @@ fun NowPlayingScreen(
                             false,
                         )
                         MobileBottomDeck(
-                            state = state,
+                            bitPerfectLevel = state.bitPerfectLevel,
+                            durationMs = state.durationMs,
+                            position = positionProvider,
                             track = track,
                             accentColor = accentColor,
                             vuLevels = vuLevels,
@@ -343,7 +354,9 @@ fun NowPlayingScreen(
                             accentColor = accentColor,
                         )
                         MobileBottomDeck(
-                            state = state,
+                            bitPerfectLevel = state.bitPerfectLevel,
+                            durationMs = state.durationMs,
+                            position = positionProvider,
                             track = track,
                             accentColor = accentColor,
                             vuLevels = vuLevels,
@@ -493,7 +506,9 @@ private fun CoverArt(
 @Composable
 private fun DesktopPlayerLeftPane(
     modifier: Modifier,
-    state: PlaybackSnapshot,
+    bitPerfectLevel: BitPerfectLevel,
+    durationMs: Long,
+    position: () -> Long,
     track: TrackModel?,
     coverBitmap: ImageBitmap?,
     accentColor: Color,
@@ -568,7 +583,7 @@ private fun DesktopPlayerLeftPane(
         if (track != null) {
             AudioQualityInfo(
                 track = track,
-                state = state,
+                bitPerfectLevel = bitPerfectLevel,
                 exclusive = exclusive,
                 accentColor = accentColor,
                 onToggleExclusive = { onSetExclusive(!exclusive) },
@@ -578,8 +593,8 @@ private fun DesktopPlayerLeftPane(
         }
 
         SeekBar(
-            positionMs = state.positionMs,
-            durationMs = if (state.durationMs > 0) state.durationMs else (track?.durationMs ?: 0L),
+            position = position,
+            durationMs = if (durationMs > 0) durationMs else (track?.durationMs ?: 0L),
             accentColor = accentColor,
             enabled = track != null,
             onSeekTo = onSeekTo,
@@ -662,7 +677,9 @@ private fun CompactTrackHeader(
 
 @Composable
 private fun MobileBottomDeck(
-    state: PlaybackSnapshot,
+    bitPerfectLevel: BitPerfectLevel,
+    durationMs: Long,
+    position: () -> Long,
     track: TrackModel?,
     accentColor: Color,
     vuLevels: VuSnapshot,
@@ -688,8 +705,8 @@ private fun MobileBottomDeck(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         SeekBar(
-            positionMs = state.positionMs,
-            durationMs = if (state.durationMs > 0) state.durationMs else (track?.durationMs ?: 0L),
+            position = position,
+            durationMs = if (durationMs > 0) durationMs else (track?.durationMs ?: 0L),
             accentColor = accentColor,
             enabled = track != null,
             onSeekTo = onSeekTo,
@@ -697,7 +714,7 @@ private fun MobileBottomDeck(
         if (track != null) {
             AudioQualityInfo(
                 track = track,
-                state = state,
+                bitPerfectLevel = bitPerfectLevel,
                 exclusive = exclusive,
                 accentColor = accentColor,
                 onToggleExclusive = { onSetExclusive(!exclusive) },
@@ -731,7 +748,7 @@ private fun MobileBottomDeck(
 @Composable
 private fun AudioQualityInfo(
     track: TrackModel,
-    state: PlaybackSnapshot,
+    bitPerfectLevel: BitPerfectLevel,
     exclusive: Boolean,
     accentColor: Color,
     onToggleExclusive: () -> Unit,
@@ -752,7 +769,7 @@ private fun AudioQualityInfo(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             QualityTierPill(tier = track.qualityTier)
-            BitPerfectPill(level = state.bitPerfectLevel)
+            BitPerfectPill(level = bitPerfectLevel)
             HoverIconButton(
                 icon = if (exclusive) KuroIcons.Exclusive else KuroIcons.Shared,
                 contentDescription = if (exclusive) {
@@ -988,12 +1005,14 @@ private fun TransportControls(
 
 @Composable
 private fun SeekBar(
-    positionMs: Long,
+    position: () -> Long,
     durationMs: Long,
     accentColor: Color,
     enabled: Boolean,
     onSeekTo: (Long) -> Unit,
 ) {
+    // Read the ticking position here so only this composable (and its Canvas) repaints.
+    val positionMs = position()
     val duration = durationMs.coerceAtLeast(1L)
     var draggingFraction by remember { mutableStateOf<Float?>(null) }
     val stableFraction = (positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
@@ -1104,7 +1123,9 @@ private fun RightPanel(
     modifier: Modifier,
     compact: Boolean,
     alignLyricsEnd: Boolean,
-    state: PlaybackSnapshot,
+    position: () -> Long,
+    activeTrackPath: String?,
+    isPlaying: Boolean,
     lyrics: LyricsSnapshot,
     lyricsLoading: Boolean,
     isTranslatingLyrics: Boolean,
@@ -1327,8 +1348,8 @@ private fun RightPanel(
         if (showQueueTab) {
             QueueTabContent(
                 queue = queue,
-                activeTrackPath = state.currentTrack?.path,
-                isPlaying = state.status == PlayState.PLAYING,
+                activeTrackPath = activeTrackPath,
+                isPlaying = isPlaying,
                 accentColor = accentColor,
                 onPlayQueueTrack = onPlayQueueTrack,
                 onRemoveFromQueue = onRemoveFromQueue,
@@ -1409,7 +1430,7 @@ private fun RightPanel(
                 LyricsList(
                     lines = lyrics.lines,
                     offsetMs = lyrics.offsetMs,
-                    positionMs = state.positionMs,
+                    position = position,
                     accentColor = accentColor,
                     showOriginal = showOriginal,
                     showTransliteration = showTransliteration && hasTransliteration,
@@ -1468,7 +1489,7 @@ private fun GlyphToggleButton(
 private fun LyricsList(
     lines: List<LyricLineModel>,
     offsetMs: Long,
-    positionMs: Long,
+    position: () -> Long,
     accentColor: Color,
     showOriginal: Boolean,
     showTransliteration: Boolean,
@@ -1482,6 +1503,8 @@ private fun LyricsList(
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val approxLineHeightPx = with(density) { (if (compact) 56.dp else 62.dp).roundToPx() }
+    // Position is read inside LyricsList so the surrounding toolbar/header is not recomposed.
+    val positionMs = position()
     val effectivePos = (positionMs + offsetMs).coerceAtLeast(0L)
     val activeIndex = remember(lines, effectivePos) {
         lines.indexOfLast { it.timestampMs <= effectivePos }

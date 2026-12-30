@@ -1106,16 +1106,19 @@ class KuroPlayerViewModel(
                     }
                 }
 
-                val fastVu = vuMeterEnabled && showNowPlaying &&
-                    playbackState.status == PlayState.PLAYING
-                if (fastVu) {
-                    vuLevels = runCatching { KuroEngine.getVuLevels() }.getOrDefault(vuLevels)
-                    delay(16L)
-                } else {
-                    if (playbackState.status == PlayState.STOPPED) {
-                        vuLevels = VuSnapshot(-60f, -60f, -60f, -60f)
+                // The LED VU meter reads its own levels once per display frame inside
+                // LedVuMeter, so this poll only feeds the seekbar, lyrics highlight and mini
+                // player. 80 ms keeps those smooth without recomposing the Now Playing tree
+                // 60 times per second.
+                when (playbackState.status) {
+                    PlayState.PLAYING -> delay(80L)
+                    PlayState.PAUSED -> delay(200L)
+                    PlayState.STOPPED -> {
+                        if (vuLevels != VuSnapshot(-60f, -60f, -60f, -60f)) {
+                            vuLevels = VuSnapshot(-60f, -60f, -60f, -60f)
+                        }
+                        delay(300L)
                     }
-                    delay(if (playbackState.status == PlayState.STOPPED) 200L else 50L)
                 }
             }
         }
