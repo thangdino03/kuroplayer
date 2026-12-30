@@ -29,7 +29,7 @@ internal suspend fun LazyListState.centerOnItem(
     withFrameNanos { }
 
     var shouldAnimate = animate
-    if (visibleItemsInfo.none { it.index == index }) {
+    if (layoutInfo.visibleItemsInfo.none { it.index == index }) {
         // Off-screen: jump next to the item first, then fine-tune with the real layout.
         scrollToItem(index)
         snapshotFlow { layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } }
