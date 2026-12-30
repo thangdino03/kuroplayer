@@ -135,6 +135,11 @@ internal expect fun nativeSetAndroidUsbDac(
     bitDepth: Int,
 )
 internal expect fun nativeClearAndroidUsbDac()
+data class LyricsSourceModel(
+    val id: String,
+    val label: String,
+)
+
 internal expect fun nativeGetLyrics(
     trackPath: String,
     title: String,
@@ -143,6 +148,17 @@ internal expect fun nativeGetLyrics(
     durationMs: Long,
     targetLang: String,
     autoTranslate: Boolean,
+): LyricsSnapshot
+internal expect fun nativeGetLyricsSources(): List<LyricsSourceModel>
+internal expect fun nativeGetLyricsForSource(
+    trackPath: String,
+    title: String,
+    artist: String,
+    album: String,
+    durationMs: Long,
+    targetLang: String,
+    autoTranslate: Boolean,
+    sourceId: String,
 ): LyricsSnapshot
 internal expect fun nativeTranslateExistingLyrics(
     trackPath: String,
@@ -227,6 +243,26 @@ object KuroEngine {
         targetLang: String,
         autoTranslate: Boolean,
     ): LyricsSnapshot = nativeGetLyrics(trackPath, title, artist, album, durationMs, targetLang, autoTranslate)
+    fun getLyricsSources(): List<LyricsSourceModel> = nativeGetLyricsSources()
+    fun getLyricsForSource(
+        trackPath: String,
+        title: String,
+        artist: String,
+        album: String,
+        durationMs: Long,
+        targetLang: String,
+        autoTranslate: Boolean,
+        sourceId: String,
+    ): LyricsSnapshot = nativeGetLyricsForSource(
+        trackPath,
+        title,
+        artist,
+        album,
+        durationMs,
+        targetLang,
+        autoTranslate,
+        sourceId,
+    )
     fun translateExistingLyrics(
         trackPath: String,
         lines: List<LyricLineModel>,

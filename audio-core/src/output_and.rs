@@ -362,37 +362,43 @@ mod imp {
             bit_depth: u32,
         ) -> Result<Self, String> {
             unsafe {
-                let mut builder: *mut AAudioStreamBuilder = ptr::null_mut();
-                let res = AAudio_createStreamBuilder(&mut builder);
-                if res != AAUDIO_OK || builder.is_null() {
-                    return Err(format!("AAudio_createStreamBuilder failed: {res}"));
-                }
-
-                let use_float = bit_depth > 16;
-                AAudioStreamBuilder_setSampleRate(builder, sample_rate_hz as i32);
-                AAudioStreamBuilder_setChannelCount(builder, channels.max(1) as i32);
-                AAudioStreamBuilder_setFormat(
-                    builder,
-                    if use_float {
-                        AAUDIO_FORMAT_PCM_FLOAT
-                    } else {
-                        AAUDIO_FORMAT_PCM_I16
-                    },
-                );
-                AAudioStreamBuilder_setPerformanceMode(
-                    builder,
-                    AAUDIO_PERFORMANCE_MODE_NONE,
-                );
+                let mut use_float = bit_depth > 16;
                 let capacity = match config.buffer_preset.as_str() {
                     "Low" => 2048,
                     "High" => 8192,
                     _ => 4096,
                 };
-                AAudioStreamBuilder_setBufferCapacityInFrames(builder, capacity);
+                let formats_to_try: &[i32] = if use_float {
+                    &[AAUDIO_FORMAT_PCM_FLOAT]
+                } else {
+                    &[AAUDIO_FORMAT_PCM_I16, AAUDIO_FORMAT_PCM_FLOAT]
+                };
 
                 let mut stream: *mut AAudioStream = ptr::null_mut();
-                let open_res = AAudioStreamBuilder_openStream(builder, &mut stream);
-                AAudioStreamBuilder_delete(builder);
+                let mut open_res = AAUDIO_OK;
+                for &fmt in formats_to_try {
+                    let mut builder: *mut AAudioStreamBuilder = ptr::null_mut();
+                    let res = AAudio_createStreamBuilder(&mut builder);
+                    if res != AAUDIO_OK || builder.is_null() {
+                        return Err(format!("AAudio_createStreamBuilder failed: {res}"));
+                    }
+                    AAudioStreamBuilder_setSampleRate(builder, sample_rate_hz as i32);
+                    AAudioStreamBuilder_setChannelCount(builder, channels.max(1) as i32);
+                    AAudioStreamBuilder_setFormat(builder, fmt);
+                    AAudioStreamBuilder_setPerformanceMode(
+                        builder,
+                        AAUDIO_PERFORMANCE_MODE_NONE,
+                    );
+                    AAudioStreamBuilder_setBufferCapacityInFrames(builder, capacity);
+
+                    open_res = AAudioStreamBuilder_openStream(builder, &mut stream);
+                    AAudioStreamBuilder_delete(builder);
+                    if open_res == AAUDIO_OK && !stream.is_null() {
+                        use_float = fmt == AAUDIO_FORMAT_PCM_FLOAT;
+                        break;
+                    }
+                    stream = ptr::null_mut();
+                }
 
                 if open_res != AAUDIO_OK || stream.is_null() {
                     return Err(format!("AAudioStreamBuilder_openStream failed: {open_res}"));

@@ -79,6 +79,9 @@ fun FullLyricsScreen(
     onIncreaseLyricsFontScale: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onReloadLyrics: () -> Unit,
+    lyricsSources: List<app.kuroaudio.player.bridge.LyricsSourceModel> = emptyList(),
+    selectedLyricsSourceId: String = "auto",
+    onSelectLyricsSource: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val track = state.currentTrack
@@ -129,6 +132,13 @@ fun FullLyricsScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
+                )
+                LyricsSourceSwitcherButton(
+                    sources = lyricsSources,
+                    selectedSourceId = selectedLyricsSourceId,
+                    matchedSourceLabel = lyrics.source,
+                    accentColor = accentColor,
+                    onSelectSource = onSelectLyricsSource,
                 )
             }
 

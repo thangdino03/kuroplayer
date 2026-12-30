@@ -783,6 +783,29 @@ class KuroPlayerViewModel(
 
     // ---------------- Lyrics ----------------
 
+    private var _selectedLyricsSourceId by mutableStateOf(
+        KuroEngine.getSetting("lyrics_source_id", "auto") ?: "auto"
+    )
+    val selectedLyricsSourceId: String get() = _selectedLyricsSourceId
+
+    val lyricsSources: List<app.kuroaudio.player.bridge.LyricsSourceModel> = listOf(
+        app.kuroaudio.player.bridge.LyricsSourceModel("auto", "Tự động"),
+        app.kuroaudio.player.bridge.LyricsSourceModel("local_lrc", "Local .lrc"),
+        app.kuroaudio.player.bridge.LyricsSourceModel("embedded", "Embedded"),
+        app.kuroaudio.player.bridge.LyricsSourceModel("lrclib", "LRCLIB"),
+        app.kuroaudio.player.bridge.LyricsSourceModel("netease", "NetEase"),
+        app.kuroaudio.player.bridge.LyricsSourceModel("qq", "QQ Music"),
+        app.kuroaudio.player.bridge.LyricsSourceModel("kugou", "KuGou"),
+        app.kuroaudio.player.bridge.LyricsSourceModel("lyrics_ovh", "Lyrics.ovh"),
+    )
+
+    fun selectLyricsSource(sourceId: String) {
+        _selectedLyricsSourceId = sourceId
+        KuroEngine.setSetting("lyrics_source_id", sourceId)
+        val track = playbackState.currentTrack ?: return
+        loadLyricsFor(track, force = true)
+    }
+
     private fun loadLyricsFor(track: TrackModel, force: Boolean = false) {
         lyricsJob?.cancel()
         isTranslatingLyrics = false
@@ -808,9 +831,10 @@ class KuroPlayerViewModel(
         )
         lyricsLoading = true
         val target = lyricsTargetLang
+        val sourceId = _selectedLyricsSourceId
         lyricsJob = scope.launch {
             val res = runCatching {
-                KuroEngine.getLyrics(
+                KuroEngine.getLyricsForSource(
                     trackPath = track.path,
                     title = track.title,
                     artist = track.artist,
@@ -818,6 +842,7 @@ class KuroPlayerViewModel(
                     durationMs = track.durationMs,
                     targetLang = target,
                     autoTranslate = false,
+                    sourceId = sourceId,
                 )
             }.getOrNull()
             if (playbackState.currentTrack?.path != track.path) {

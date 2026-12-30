@@ -198,6 +198,39 @@ internal actual fun nativeGetLyrics(
     )
 }
 
+internal actual fun nativeGetLyricsSources(): List<LyricsSourceModel> =
+    getLyricsSources().map { LyricsSourceModel(id = it.id, label = it.label) }
+
+internal actual fun nativeGetLyricsForSource(
+    trackPath: String,
+    title: String,
+    artist: String,
+    album: String,
+    durationMs: Long,
+    targetLang: String,
+    autoTranslate: Boolean,
+    sourceId: String,
+): LyricsSnapshot {
+    val res = getLyricsForSource(
+        trackPath,
+        title,
+        artist,
+        album,
+        durationMs.coerceAtLeast(0L).toULong(),
+        targetLang,
+        autoTranslate,
+        sourceId,
+    )
+    return LyricsSnapshot(
+        lines = res.lines.map { it.toModel() },
+        offsetMs = res.offsetMs,
+        source = res.source,
+        detectedLanguage = res.detectedLanguage,
+        targetLanguage = res.targetLanguage,
+        hasTranslation = res.hasTranslation,
+    )
+}
+
 internal actual fun nativeTranslateExistingLyrics(
     trackPath: String,
     lines: List<LyricLineModel>,

@@ -220,38 +220,69 @@ mod imp {
                 };
                 let hns_preferred = buffer_duration_hns(&config.buffer_preset);
 
-                // 1) Exclusive mode with 1:1 source sample rate / bit depth.
-                let wf_exclusive = build_pcm_extensible(target_rate, channels, target_bits);
+                // 1) Exclusive mode with 1:1 source sample rate, trying native bit depth first
+                // then lossless zero-padded containers (24-packed -> 24-in-32 -> 32-bit PCM).
+                let candidates: Vec<(u16, u16, RenderFormat)> = match target_bits {
+                    16 => vec![
+                        (16, 16, RenderFormat::Pcm16),
+                        (24, 24, RenderFormat::Pcm24Packed),
+                        (24, 32, RenderFormat::Pcm24In32),
+                        (32, 32, RenderFormat::Pcm32),
+                    ],
+                    24 => vec![
+                        (24, 32, RenderFormat::Pcm24In32),
+                        (24, 24, RenderFormat::Pcm24Packed),
+                        (32, 32, RenderFormat::Pcm32),
+                    ],
+                    _ => vec![
+                        (32, 32, RenderFormat::Pcm32),
+                        (24, 32, RenderFormat::Pcm24In32),
+                        (24, 24, RenderFormat::Pcm24Packed),
+                    ],
+                };
                 let mut exclusive_ok = false;
-                let exclusive_supported = config.exclusive
-                    && audio_client
-                        .IsFormatSupported(
-                            AUDCLNT_SHAREMODE_EXCLUSIVE,
-                            &wf_exclusive.Format,
-                            None,
-                        )
-                        .is_ok();
-                if exclusive_supported {
+                let mut exclusive_bits = target_bits as u32;
+                let mut exclusive_format = RenderFormat::Pcm16;
+                let mut tried_formats = Vec::new();
+
+                if config.exclusive {
                     let mut durations = vec![hns_preferred];
                     for fallback in [500_000i64, 200_000, 100_000] {
                         if !durations.contains(&fallback) {
                             durations.push(fallback);
                         }
                     }
-                    for hns in durations {
-                        if audio_client
-                            .Initialize(
+                    'cand: for &(v_bits, c_bits, fmt) in &candidates {
+                        tried_formats.push(format!("{v_bits}-in-{c_bits}@{target_rate}Hz"));
+                        let wf_exclusive =
+                            build_pcm_extensible_container(target_rate, channels, v_bits, c_bits);
+                        let supported = audio_client
+                            .IsFormatSupported(
                                 AUDCLNT_SHAREMODE_EXCLUSIVE,
-                                0,
-                                hns,
-                                hns,
                                 &wf_exclusive.Format,
                                 None,
                             )
-                            .is_ok()
-                        {
-                            exclusive_ok = true;
-                            break;
+                            .is_ok();
+                        if !supported {
+                            continue;
+                        }
+                        for &hns in &durations {
+                            if audio_client
+                                .Initialize(
+                                    AUDCLNT_SHAREMODE_EXCLUSIVE,
+                                    0,
+                                    hns,
+                                    hns,
+                                    &wf_exclusive.Format,
+                                    None,
+                                )
+                                .is_ok()
+                            {
+                                exclusive_ok = true;
+                                exclusive_bits = v_bits as u32;
+                                exclusive_format = fmt;
+                                break 'cand;
+                            }
                         }
                     }
                 }
@@ -260,9 +291,11 @@ mod imp {
                     if let Some(handle) = mm_task_handle {
                         let _ = AvRevertMmThreadCharacteristics(handle);
                     }
-                    return Err(
-                        "WASAPI Exclusive mode is not available for this device/format".to_string(),
-                    );
+                    return Err(format!(
+                        "WASAPI Exclusive mode unavailable for {} (tried: {})",
+                        target_rate,
+                        tried_formats.join(", ")
+                    ));
                 }
 
                 let chosen_rate;
@@ -274,13 +307,9 @@ mod imp {
                 if exclusive_ok {
                     is_exclusive = true;
                     chosen_rate = target_rate;
-                    chosen_bits = target_bits as u32;
+                    chosen_bits = exclusive_bits;
                     chosen_channels = channels;
-                    chosen_format = match target_bits {
-                        16 => RenderFormat::Pcm16,
-                        24 => RenderFormat::Pcm24In32,
-                        _ => RenderFormat::Pcm32,
-                    };
+                    chosen_format = exclusive_format;
                 } else {
                     is_exclusive = false;
                     // 2) Shared mode with AUTOCONVERTPCM + SRC_DEFAULT_QUALITY at the ORIGINAL rate.
@@ -785,6 +814,38 @@ mod imp {
             },
             Samples: WAVEFORMATEXTENSIBLE_0 {
                 wValidBitsPerSample: bits,
+            },
+            dwChannelMask: channel_mask,
+            SubFormat: SUBTYPE_PCM,
+        }
+    }
+
+    fn build_pcm_extensible_container(
+        sample_rate: u32,
+        channels: u16,
+        valid_bits: u16,
+        container_bits: u16,
+    ) -> WAVEFORMATEXTENSIBLE {
+        let block_align = channels * (container_bits / 8);
+        let avg_bytes = sample_rate * block_align as u32;
+        let channel_mask = match channels {
+            1 => 0x4,
+            _ => 0x3,
+        };
+
+        WAVEFORMATEXTENSIBLE {
+            Format: WAVEFORMATEX {
+                wFormatTag: WAVE_FORMAT_EXTENSIBLE_TAG,
+                nChannels: channels,
+                nSamplesPerSec: sample_rate,
+                nAvgBytesPerSec: avg_bytes,
+                nBlockAlign: block_align,
+                wBitsPerSample: container_bits,
+                cbSize: (std::mem::size_of::<WAVEFORMATEXTENSIBLE>()
+                    - std::mem::size_of::<WAVEFORMATEX>()) as u16,
+            },
+            Samples: WAVEFORMATEXTENSIBLE_0 {
+                wValidBitsPerSample: valid_bits,
             },
             dwChannelMask: channel_mask,
             SubFormat: SUBTYPE_PCM,

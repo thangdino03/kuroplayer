@@ -200,6 +200,9 @@ fun KuroApp(
                                 onIncreaseLyricsFontScale = vm::increaseLyricsFontScale,
                                 onSeekTo = vm::seekTo,
                                 onReloadLyrics = vm::reloadLyricsForCurrent,
+                                lyricsSources = vm.lyricsSources,
+                                selectedLyricsSourceId = vm.selectedLyricsSourceId,
+                                onSelectLyricsSource = vm::selectLyricsSource,
                             )
                         } else {
                             NowPlayingScreen(
@@ -223,6 +226,9 @@ fun KuroApp(
                             shuffleEnabled = vm.shuffleEnabled,
                             repeatMode = vm.repeatMode,
                             onBack = vm::closeNowPlaying,
+                            lyricsSources = vm.lyricsSources,
+                            selectedLyricsSourceId = vm.selectedLyricsSourceId,
+                            onSelectLyricsSource = vm::selectLyricsSource,
                             onTogglePlayPause = vm::togglePlayPause,
                             onPrevious = vm::playPrevious,
                             onNext = vm::playNext,

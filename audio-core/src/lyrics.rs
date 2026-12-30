@@ -6,7 +6,7 @@ use lofty::file::TaggedFileExt;
 use lofty::probe::Probe;
 use lofty::tag::ItemKey;
 use pinyin::ToPinyin;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,160 @@ pub struct LyricsResult {
     pub target_language: String,
     /// True when at least one line has a non-empty translation different from the original.
     pub has_translation: bool,
+}
+
+/// Metadata for a supported lyrics provider.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LyricsSourceInfo {
+    pub id: String,
+    pub label: String,
+}
+
+/// Returns all supported lyrics sources in priority order.
+pub fn supported_sources() -> Vec<LyricsSourceInfo> {
+    vec![
+        LyricsSourceInfo { id: "auto".to_string(), label: "Tự động".to_string() },
+        LyricsSourceInfo { id: "local_lrc".to_string(), label: "Local .lrc".to_string() },
+        LyricsSourceInfo { id: "embedded".to_string(), label: "Embedded".to_string() },
+        LyricsSourceInfo { id: "lrclib".to_string(), label: "LRCLIB".to_string() },
+        LyricsSourceInfo { id: "netease".to_string(), label: "NetEase".to_string() },
+        LyricsSourceInfo { id: "qq".to_string(), label: "QQ Music".to_string() },
+        LyricsSourceInfo { id: "kugou".to_string(), label: "KuGou".to_string() },
+        LyricsSourceInfo { id: "lyrics_ovh".to_string(), label: "Lyrics.ovh".to_string() },
+    ]
+}
+
+fn source_label(source_id: &str) -> &'static str {
+    match source_id {
+        "local_lrc" => "Local .lrc",
+        "embedded" => "Embedded",
+        "lrclib" => "LRCLIB",
+        "netease" => "NetEase",
+        "qq" => "QQ Music",
+        "kugou" => "KuGou",
+        "lyrics_ovh" => "Lyrics.ovh",
+        _ => "Tự động",
+    }
+}
+
+fn fnv1a_hash(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn compute_lines_hash(lines: &[LyricLine]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for l in lines {
+        for &b in l.original.as_bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h ^= b'\n' as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn lyrics_cache_dir() -> PathBuf {
+    std::env::temp_dir().join("kuroaudio_lyrics_cache")
+}
+
+fn source_cache_path(track_path: &Path, source_id: &str) -> PathBuf {
+    let path_hash = fnv1a_hash(track_path.to_string_lossy().as_bytes());
+    let safe_id: String = source_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    lyrics_cache_dir().join(format!("{path_hash:016x}_{safe_id}.json"))
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedLyricLine {
+    timestamp_ms: u64,
+    original: String,
+    transliteration: String,
+    translation: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CachedSourceLyrics {
+    source: String,
+    offset_ms: i64,
+    content_hash: u64,
+    target_language: String,
+    lines: Vec<CachedLyricLine>,
+}
+
+fn load_source_cache(track_path: &Path, source_id: &str, target: &str, auto_translate: bool) -> Option<LyricsResult> {
+    let cache_file = source_cache_path(track_path, source_id);
+    let raw = fs::read_to_string(cache_file).ok()?;
+    let cached: CachedSourceLyrics = serde_json::from_str(&raw).ok()?;
+    let mut lines: Vec<LyricLine> = cached
+        .lines
+        .into_iter()
+        .map(|l| LyricLine {
+            timestamp_ms: l.timestamp_ms,
+            original: l.original,
+            transliteration: l.transliteration,
+            translation: l.translation,
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    clean_all(&mut lines);
+    let current_hash = compute_lines_hash(&lines);
+    if current_hash != cached.content_hash {
+        for l in &mut lines {
+            l.transliteration.clear();
+            l.translation.clear();
+        }
+    }
+    let detected = detect_language(&lines);
+    let need_tr = lines.iter().any(|l| !l.original.is_empty() && l.transliteration.is_empty());
+    let need_translation = auto_translate
+        && detected != target
+        && (cached.target_language != target
+            || lines.iter().any(|l| !l.original.is_empty() && l.translation.is_empty()));
+    if need_tr || need_translation {
+        enrich_lines(&mut lines, target, need_tr, need_translation);
+        save_source_cache(track_path, source_id, &cached.source, cached.offset_ms, target, &lines);
+    }
+    Some(finalize_result(lines, cached.offset_ms, &cached.source, target))
+}
+
+fn save_source_cache(
+    track_path: &Path,
+    source_id: &str,
+    source_label_str: &str,
+    offset_ms: i64,
+    target_lang: &str,
+    lines: &[LyricLine],
+) {
+    let dir = lyrics_cache_dir();
+    let _ = fs::create_dir_all(&dir);
+    let payload = CachedSourceLyrics {
+        source: source_label_str.to_string(),
+        offset_ms,
+        content_hash: compute_lines_hash(lines),
+        target_language: target_lang.to_string(),
+        lines: lines
+            .iter()
+            .map(|l| CachedLyricLine {
+                timestamp_ms: l.timestamp_ms,
+                original: l.original.clone(),
+                transliteration: l.transliteration.clone(),
+                translation: l.translation.clone(),
+            })
+            .collect(),
+    };
+    if let Ok(json) = serde_json::to_string(&payload) {
+        let _ = fs::write(source_cache_path(track_path, source_id), json);
+    }
 }
 
 pub fn sidecar_lrc_path(track_path: &Path) -> PathBuf {
@@ -275,91 +429,77 @@ pub fn fetch_lyrics(
     target_lang: &str,
     auto_translate: bool,
 ) -> LyricsResult {
-    let lrc_path = sidecar_lrc_path(track_path);
+    fetch_lyrics_from_source(
+        track_path,
+        title,
+        artist,
+        album,
+        duration_ms,
+        target_lang,
+        auto_translate,
+        "auto",
+    )
+}
+
+/// Fetches lyrics from either `"auto"` (priority fallback) or an explicit `source_id`
+/// (`local_lrc`, `embedded`, `lrclib`, `netease`, `qq`, `kugou`, `lyrics_ovh`).
+/// `local_lrc` is 100% read-only; other sources are cached per `(track_path, source_id)` in JSON.
+pub fn fetch_lyrics_from_source(
+    track_path: &Path,
+    title: &str,
+    artist: &str,
+    album: &str,
+    duration_ms: u64,
+    target_lang: &str,
+    auto_translate: bool,
+    source_id: &str,
+) -> LyricsResult {
     let target = normalize_target_lang(target_lang);
+    let sid = if source_id.trim().is_empty() { "auto" } else { source_id.trim() };
 
-    // 1. Local `.lrc` sidecar file (strip stale markup & enrich missing Romanization).
-    if lrc_path.is_file() {
-        if let Ok(content) = fs::read_to_string(&lrc_path) {
-            let (mut lines, offset_ms) = parse_lrc(&content);
-            if !lines.is_empty() {
-                let mut dirty = clean_all(&mut lines);
-                let detected = detect_language(&lines);
-                let need_tr = lines
-                    .iter()
-                    .any(|l| !l.original.is_empty() && l.transliteration.is_empty());
-                let need_translation = auto_translate
-                    && detected != target
-                    && lines
-                        .iter()
-                        .any(|l| !l.original.is_empty() && l.translation.is_empty());
-                if need_tr || need_translation {
-                    enrich_lines(&mut lines, &target, false, need_translation);
-                    dirty = true;
-                }
-                if dirty {
-                    let _ = save_lrc(&lrc_path, &lines, offset_ms);
-                }
-                return finalize_result(lines, offset_ms, "Local .lrc", &target);
-            }
+    if sid != "auto" {
+        if let Some(res) = fetch_single_source(
+            track_path,
+            title,
+            artist,
+            album,
+            duration_ms,
+            &target,
+            auto_translate,
+            sid,
+        ) {
+            return res;
         }
+        return LyricsResult {
+            lines: Vec::new(),
+            offset_ms: 0,
+            source: source_label(sid).to_string(),
+            detected_language: "und".to_string(),
+            target_language: target,
+            has_translation: false,
+        };
     }
 
-    // 2. Embedded lyrics tag via Lofty
-    if let Some(embedded) = read_embedded_lyrics(track_path) {
-        let (mut lines, offset_ms) = parse_lrc(&embedded);
-        if lines.is_empty() {
-            lines = parse_plain_lyrics(&embedded);
-        }
-        if !lines.is_empty() {
-            clean_all(&mut lines);
-            let detected = detect_language(&lines);
-            let do_translate = auto_translate && detected != target;
-            enrich_lines(&mut lines, &target, true, do_translate);
-            let _ = save_lrc(&lrc_path, &lines, offset_ms);
-            return finalize_result(lines, offset_ms, "Embedded", &target);
-        }
-    }
-
-    // 3. LRCLIB API
-    if let Some(raw_lrc) = fetch_from_lrclib(title, artist, album, duration_ms) {
-        let (mut lines, offset_ms) = parse_lrc(&raw_lrc);
-        if lines.is_empty() {
-            lines = parse_plain_lyrics(&raw_lrc);
-        }
-        if !lines.is_empty() {
-            clean_all(&mut lines);
-            let detected = detect_language(&lines);
-            let do_translate = auto_translate && detected != target;
-            enrich_lines(&mut lines, &target, true, do_translate);
-            let _ = save_lrc(&lrc_path, &lines, offset_ms);
-            return finalize_result(lines, offset_ms, "LRCLIB", &target);
-        }
-    }
-
-    // 4. NetEase Cloud Music API
-    if let Some(raw_lrc) = fetch_from_netease(title, artist, duration_ms) {
-        let (mut lines, offset_ms) = parse_lrc(&raw_lrc);
-        if !lines.is_empty() {
-            clean_all(&mut lines);
-            let detected = detect_language(&lines);
-            let do_translate = auto_translate && detected != target;
-            enrich_lines(&mut lines, &target, true, do_translate);
-            let _ = save_lrc(&lrc_path, &lines, offset_ms);
-            return finalize_result(lines, offset_ms, "NetEase", &target);
-        }
-    }
-
-    // 5. QQ Music API
-    if let Some(raw_lrc) = fetch_from_qq(title, artist, duration_ms) {
-        let (mut lines, offset_ms) = parse_lrc(&raw_lrc);
-        if !lines.is_empty() {
-            clean_all(&mut lines);
-            let detected = detect_language(&lines);
-            let do_translate = auto_translate && detected != target;
-            enrich_lines(&mut lines, &target, true, do_translate);
-            let _ = save_lrc(&lrc_path, &lines, offset_ms);
-            return finalize_result(lines, offset_ms, "QQ Music", &target);
+    for candidate in [
+        "local_lrc",
+        "embedded",
+        "lrclib",
+        "netease",
+        "qq",
+        "kugou",
+        "lyrics_ovh",
+    ] {
+        if let Some(res) = fetch_single_source(
+            track_path,
+            title,
+            artist,
+            album,
+            duration_ms,
+            &target,
+            auto_translate,
+            candidate,
+        ) {
+            return res;
         }
     }
 
@@ -371,6 +511,73 @@ pub fn fetch_lyrics(
         target_language: target,
         has_translation: false,
     }
+}
+
+fn fetch_single_source(
+    track_path: &Path,
+    title: &str,
+    artist: &str,
+    album: &str,
+    duration_ms: u64,
+    target: &str,
+    auto_translate: bool,
+    source_id: &str,
+) -> Option<LyricsResult> {
+    if source_id == "local_lrc" {
+        let lrc_path = sidecar_lrc_path(track_path);
+        if lrc_path.is_file() {
+            if let Ok(content) = fs::read_to_string(&lrc_path) {
+                let (mut lines, offset_ms) = parse_lrc(&content);
+                if !lines.is_empty() {
+                    clean_all(&mut lines);
+                    let detected = detect_language(&lines);
+                    let need_tr = lines
+                        .iter()
+                        .any(|l| !l.original.is_empty() && l.transliteration.is_empty());
+                    let need_translation = auto_translate
+                        && detected != target
+                        && lines
+                            .iter()
+                            .any(|l| !l.original.is_empty() && l.translation.is_empty());
+                    if need_tr || need_translation {
+                        enrich_lines(&mut lines, target, need_tr, need_translation);
+                    }
+                    // local_lrc is 100% read-only: never overwrite the user's .lrc file
+                    return Some(finalize_result(lines, offset_ms, "Local .lrc", target));
+                }
+            }
+        }
+        return None;
+    }
+
+    if let Some(cached) = load_source_cache(track_path, source_id, target, auto_translate) {
+        return Some(cached);
+    }
+
+    let raw_text = match source_id {
+        "embedded" => read_embedded_lyrics(track_path),
+        "lrclib" => fetch_from_lrclib(title, artist, album, duration_ms),
+        "netease" => fetch_from_netease(title, artist, duration_ms),
+        "qq" => fetch_from_qq(title, artist, duration_ms),
+        "kugou" => fetch_from_kugou(title, artist, duration_ms),
+        "lyrics_ovh" => fetch_from_lyrics_ovh(title, artist),
+        _ => None,
+    }?;
+
+    let (mut lines, offset_ms) = parse_lrc(&raw_text);
+    if lines.is_empty() {
+        lines = parse_plain_lyrics(&raw_text);
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    clean_all(&mut lines);
+    let detected = detect_language(&lines);
+    let do_translate = auto_translate && detected != target;
+    enrich_lines(&mut lines, target, true, do_translate);
+    let label = source_label(source_id);
+    save_source_cache(track_path, source_id, label, offset_ms, target, &lines);
+    Some(finalize_result(lines, offset_ms, label, target))
 }
 
 /// Translates & transliterates existing lines on demand (e.g. when user toggles `Dịch`)
@@ -982,6 +1189,103 @@ fn fetch_from_qq(title: &str, artist: &str, duration_ms: u64) -> Option<String> 
         .as_str()
         .map(|s| s.to_string())
         .filter(|s| !s.trim().is_empty())
+}
+
+fn fetch_from_kugou(title: &str, artist: &str, duration_ms: u64) -> Option<String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(5))
+        .build();
+    let keyword = format!("{title} {artist}");
+    let dur_str = duration_ms.to_string();
+    let resp = agent
+        .get("https://krcs.kugou.com/search")
+        .query("ver", "1")
+        .query("man", "yes")
+        .query("client", "mobi")
+        .query("keyword", &keyword)
+        .query("duration", &dur_str)
+        .call()
+        .ok()?;
+    let val: serde_json::Value = resp.into_json().ok()?;
+    let first = val.get("candidates")?.as_array()?.first()?;
+    let id = first.get("id")?.as_str()?;
+    let accesskey = first.get("accesskey")?.as_str()?;
+
+    let dl_resp = agent
+        .get("https://krcs.kugou.com/download")
+        .query("ver", "1")
+        .query("client", "pc")
+        .query("id", id)
+        .query("accesskey", accesskey)
+        .query("fmt", "lrc")
+        .query("charset", "utf8")
+        .call()
+        .ok()?;
+    let dl_val: serde_json::Value = dl_resp.into_json().ok()?;
+    let b64 = dl_val.get("content")?.as_str()?;
+    let bytes = decode_base64(b64)?;
+    let text = String::from_utf8(bytes).ok()?;
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn fetch_from_lyrics_ovh(title: &str, artist: &str) -> Option<String> {
+    if title.trim().is_empty() || artist.trim().is_empty() {
+        return None;
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(5))
+        .build();
+    let enc_artist = url_encode_component(artist.trim());
+    let enc_title = url_encode_component(title.trim());
+    let url = format!("https://api.lyrics.ovh/v1/{enc_artist}/{enc_title}");
+    let resp = agent.get(&url).call().ok()?;
+    let val: serde_json::Value = resp.into_json().ok()?;
+    val.get("lyrics")?
+        .as_str()
+        .map(|s| s.to_string())
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn url_encode_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() || b == b'=' {
+            continue;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32;
+        buf = (buf << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]

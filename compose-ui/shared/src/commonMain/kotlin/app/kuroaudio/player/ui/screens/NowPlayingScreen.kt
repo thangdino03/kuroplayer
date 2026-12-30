@@ -125,6 +125,9 @@ fun NowPlayingScreen(
     shuffleEnabled: Boolean,
     repeatMode: RepeatMode,
     onBack: () -> Unit,
+    lyricsSources: List<app.kuroaudio.player.bridge.LyricsSourceModel> = emptyList(),
+    selectedLyricsSourceId: String = "auto",
+    onSelectLyricsSource: (String) -> Unit = {},
     onTogglePlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -144,6 +147,9 @@ fun NowPlayingScreen(
     onToggleFullscreen: () -> Unit,
     onReloadLyrics: () -> Unit,
     onOpenFullLyrics: () -> Unit,
+    lyricsSources: List<app.kuroaudio.player.bridge.LyricsSourceModel> = emptyList(),
+    selectedLyricsSourceId: String = "auto",
+    onSelectLyricsSource: (String) -> Unit = {},
     lyricsFontScale: Float = 1.0f,
     onPlayQueueTrack: (TrackModel) -> Unit,
     onRemoveFromQueue: (TrackModel) -> Unit,
@@ -441,6 +447,9 @@ private fun PlayerTopBar(
     isFullscreen: Boolean,
     accentColor: Color,
     onBack: () -> Unit,
+    lyricsSources: List<app.kuroaudio.player.bridge.LyricsSourceModel> = emptyList(),
+    selectedLyricsSourceId: String = "auto",
+    onSelectLyricsSource: (String) -> Unit = {},
     onOpenCoverFocus: () -> Unit,
     onToggleVuMeter: () -> Unit,
     onOpenEq: () -> Unit,
@@ -1373,6 +1382,9 @@ private fun RightPanel(
     onSetQueueTab: (Boolean) -> Unit,
     onReloadLyrics: () -> Unit,
     onOpenFullLyrics: () -> Unit,
+    lyricsSources: List<app.kuroaudio.player.bridge.LyricsSourceModel> = emptyList(),
+    selectedLyricsSourceId: String = "auto",
+    onSelectLyricsSource: (String) -> Unit = {},
     lyricsFontScale: Float = 1.0f,
     onPlayQueueTrack: (TrackModel) -> Unit,
     onRemoveFromQueue: (TrackModel) -> Unit,
@@ -1544,18 +1556,23 @@ private fun RightPanel(
                         iconSize = 16.dp,
                     )
                     lyricsTools()
-                    if (hasLyricsStatus) {
-                        LyricsSourceStatus(
-                            lyrics = lyrics,
-                            lyricsLoading = lyricsLoading,
-                            isTranslatingLyrics = isTranslatingLyrics,
-                        )
-                    }
                     Box(
                         modifier = Modifier.height(34.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        LyricsExpandButton(accentColor = accentColor, onClick = onOpenFullLyrics)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            LyricsSourceSwitcherButton(
+                                sources = lyricsSources,
+                                selectedSourceId = selectedLyricsSourceId,
+                                matchedSourceLabel = lyrics.source,
+                                accentColor = accentColor,
+                                onSelectSource = onSelectLyricsSource,
+                            )
+                            LyricsExpandButton(accentColor = accentColor, onClick = onOpenFullLyrics)
+                        }
                     }
                 }
             } else {
@@ -1575,13 +1592,13 @@ private fun RightPanel(
                     )
                     lyricsTools()
                     Spacer(modifier = Modifier.weight(1f))
-                    if (hasLyricsStatus) {
-                        LyricsSourceStatus(
-                            lyrics = lyrics,
-                            lyricsLoading = lyricsLoading,
-                            isTranslatingLyrics = isTranslatingLyrics,
-                        )
-                    }
+                    LyricsSourceSwitcherButton(
+                        sources = lyricsSources,
+                        selectedSourceId = selectedLyricsSourceId,
+                        matchedSourceLabel = lyrics.source,
+                        accentColor = accentColor,
+                        onSelectSource = onSelectLyricsSource,
+                    )
                     LyricsExpandButton(accentColor = accentColor, onClick = onOpenFullLyrics)
                 }
             }
@@ -2072,6 +2089,58 @@ private fun QueueTabContent(
                         iconSize = 13.dp,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LyricsSourceSwitcherButton(
+    sources: List<app.kuroaudio.player.bridge.LyricsSourceModel>,
+    selectedSourceId: String,
+    matchedSourceLabel: String,
+    accentColor: Color,
+    onSelectSource: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val activeTint = if (selectedSourceId != "auto") accentColor else KuroColors.TextSecondary
+    Box {
+        HoverIconButton(
+            icon = KuroIcons.Lyrics,
+            contentDescription = "Đổi nguồn lời bài hát",
+            onClick = { expanded = true },
+            tint = activeTint,
+            hoverTint = KuroColors.TextPrimary,
+            size = 30.dp,
+            iconSize = 16.dp,
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = KuroColors.SurfaceElevated,
+        ) {
+            sources.forEach { src ->
+                val isSelected = src.id == selectedSourceId
+                val displayLabel = if (src.id == "auto" && matchedSourceLabel.isNotBlank() && matchedSourceLabel != "None") {
+                    "${src.label} ($matchedSourceLabel)"
+                } else {
+                    src.label
+                }
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = displayLabel,
+                            color = if (isSelected) accentColor else KuroColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontFamily = KuroSans,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectSource(src.id)
+                    },
+                )
             }
         }
     }

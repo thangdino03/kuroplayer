@@ -1933,6 +1933,36 @@ pub fn get_lyrics(
     )
 }
 
+pub use lyrics::LyricsSourceInfo;
+
+#[uniffi::export]
+pub fn get_lyrics_sources() -> Vec<LyricsSourceInfo> {
+    lyrics::supported_sources()
+}
+
+#[uniffi::export]
+pub fn get_lyrics_for_source(
+    track_path: String,
+    title: String,
+    artist: String,
+    album: String,
+    duration_ms: u64,
+    target_lang: String,
+    auto_translate: bool,
+    source_id: String,
+) -> LyricsResult {
+    lyrics::fetch_lyrics_from_source(
+        Path::new(&track_path),
+        &title,
+        &artist,
+        &album,
+        duration_ms,
+        &target_lang,
+        auto_translate,
+        &source_id,
+    )
+}
+
 /// Translates/transliterates existing lyrics lines on demand and caches a clean `.lrc`.
 #[uniffi::export]
 pub fn translate_existing_lyrics(
