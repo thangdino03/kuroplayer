@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -33,8 +34,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +61,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,6 +138,7 @@ fun NowPlayingScreen(
     onSetQueueTab: (Boolean) -> Unit,
     onToggleFullscreen: () -> Unit,
     onReloadLyrics: () -> Unit,
+    onOpenFullLyrics: () -> Unit,
     lyricsFontScale: Float = 1.0f,
     onPlayQueueTrack: (TrackModel) -> Unit,
     onRemoveFromQueue: (TrackModel) -> Unit,
@@ -200,6 +206,7 @@ fun NowPlayingScreen(
                     onAdjustLyricsOffset = onAdjustLyricsOffset,
                     onSetQueueTab = onSetQueueTab,
                     onReloadLyrics = onReloadLyrics,
+                    onOpenFullLyrics = onOpenFullLyrics,
                     lyricsFontScale = lyricsFontScale,
                     onPlayQueueTrack = onPlayQueueTrack,
                     onRemoveFromQueue = onRemoveFromQueue,
@@ -789,7 +796,7 @@ private fun AudioQualityInfo(
             )
         }
         Text(
-            text = formatQualityDetailLine(track, exclusive),
+            text = formatQualityDetailLine(track),
             color = KuroColors.TextSecondary,
             fontSize = 11.sp,
             lineHeight = 15.sp,
@@ -873,8 +880,12 @@ private fun bitPerfectColor(level: BitPerfectLevel): Color = when (level) {
     BitPerfectLevel.NONE -> KuroColors.BitPerfectNone
 }
 
-/** Always-visible Apple Music-style quality line: codec • bit depth/rate (or DSD) • channels • output mode. */
-private fun formatQualityDetailLine(track: TrackModel, exclusive: Boolean): String {
+/**
+ * Always-visible Apple Music-style quality line: codec • bit depth/rate (or DSD) • bitrate •
+ * channels (mono / multichannel only). Stereo and Shared/Exclusive are represented by the
+ * icons next to the pills, so no redundant text is appended.
+ */
+private fun formatQualityDetailLine(track: TrackModel): String {
     val parts = mutableListOf<String>()
     val codec = track.format.trim()
     if (codec.isNotEmpty()) parts += codec.uppercase()
@@ -896,19 +907,17 @@ private fun formatQualityDetailLine(track: TrackModel, exclusive: Boolean): Stri
             bits != null -> parts += bits
             rate != null -> parts += rate
         }
-        if (track.bitrateKbps > 0 &&
-            (track.bitDepth <= 0 || track.qualityTier == QualityTier.LOSSY)
-        ) {
-            parts += "${track.bitrateKbps} kbps"
-        }
+    }
+
+    // Bitrate is available for every file type (lossless, lossy and DSD); show it whenever known.
+    if (track.bitrateKbps > 0) {
+        parts += "${track.bitrateKbps} kbps"
     }
 
     when {
         track.channels == 1 -> parts += "Mono"
-        track.channels == 2 -> parts += "Stereo"
         track.channels > 2 -> parts += "${track.channels}ch"
     }
-    parts += if (exclusive) "Exclusive" else "Shared"
     return parts.joinToString(" • ")
 }
 
@@ -1148,6 +1157,7 @@ private fun RightPanel(
     onAdjustLyricsOffset: (Long) -> Unit,
     onSetQueueTab: (Boolean) -> Unit,
     onReloadLyrics: () -> Unit,
+    onOpenFullLyrics: () -> Unit,
     lyricsFontScale: Float = 1.0f,
     onPlayQueueTrack: (TrackModel) -> Unit,
     onRemoveFromQueue: (TrackModel) -> Unit,
@@ -1164,47 +1174,28 @@ private fun RightPanel(
                 if (compact) KuroColors.Surface.copy(alpha = 0.32f) else Color.Transparent,
             ),
     ) {
-        // Header: icon-only Lyrics / Queue tabs + loading/source or queue actions.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = if (compact) 8.dp else 2.dp,
-                    end = if (compact) 8.dp else 2.dp,
-                    top = if (compact) 6.dp else 2.dp,
-                    bottom = 4.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        if (showQueueTab) {
+            // Queue tab: icon-only tab switch + queue count/actions on a single compact row.
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(KuroColors.Background.copy(alpha = 0.42f))
-                    .padding(2.dp),
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (compact) 8.dp else 2.dp,
+                        end = if (compact) 8.dp else 2.dp,
+                        top = if (compact) 6.dp else 2.dp,
+                        bottom = 4.dp,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                GlyphToggleButton(
-                    icon = KuroIcons.Lyrics,
-                    description = "Lời bài hát",
-                    active = !showQueueTab,
+                LyricsTabPill(
+                    showQueueTab = true,
                     accentColor = accentColor,
-                    onClick = { onSetQueueTab(false) },
-                    size = 34.dp,
-                    iconSize = 18.dp,
+                    onSetQueueTab = onSetQueueTab,
+                    buttonSize = 30.dp,
+                    iconSize = 16.dp,
                 )
-                GlyphToggleButton(
-                    icon = KuroIcons.Queue,
-                    description = "Danh sách phát",
-                    active = showQueueTab,
-                    accentColor = accentColor,
-                    onClick = { onSetQueueTab(true) },
-                    size = 34.dp,
-                    iconSize = 18.dp,
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            if (showQueueTab) {
+                Spacer(modifier = Modifier.weight(1f))
                 if (queue.isNotEmpty()) {
                     Text(
                         text = "${queue.size} bài",
@@ -1218,35 +1209,17 @@ private fun RightPanel(
                         onClick = onClearQueue,
                         tint = KuroColors.TextSecondary,
                         hoverTint = KuroColors.Danger,
-                        size = 32.dp,
-                        iconSize = 16.dp,
+                        size = 30.dp,
+                        iconSize = 15.dp,
                     )
                 }
-            } else if (lyricsLoading) {
-                LoadingPill(text = "Đang tìm lời...")
-            } else if (isTranslatingLyrics) {
-                LoadingPill(text = "Đang dịch...")
-            } else if (lyrics.source.isNotBlank() && lyrics.lines.isNotEmpty()) {
-                Text(
-                    text = lyrics.source,
-                    color = KuroColors.TextTertiary,
-                    fontSize = 10.sp,
-                    fontFamily = KuroSans,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
-        }
-
-        if (!showQueueTab) {
-            // Icon-only lyric toolbar, wrapped neatly on narrow phones.
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (compact) 8.dp else 2.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            Spacer(modifier = Modifier.height(2.dp))
+        } else {
+            // Lyrics tab: tab switch, lyric toggles, font zoom, source status and expand
+            // share a single compact row (FlowRow wraps only on very narrow panels or when
+            // offset controls are enabled), so the lyrics viewport keeps the extra height.
+            val lyricsTools: @Composable () -> Unit = {
                 ToolGroup {
                     GlyphToggleButton(
                         icon = KuroIcons.TextOriginal,
@@ -1254,6 +1227,8 @@ private fun RightPanel(
                         active = showOriginal,
                         accentColor = accentColor,
                         onClick = onToggleOriginal,
+                        size = 30.dp,
+                        iconSize = 16.dp,
                     )
                     GlyphToggleButton(
                         icon = KuroIcons.Pronunciation,
@@ -1262,6 +1237,8 @@ private fun RightPanel(
                         accentColor = accentColor,
                         onClick = onToggleTransliteration,
                         enabled = hasTransliteration,
+                        size = 30.dp,
+                        iconSize = 16.dp,
                     )
                     if (canShowTranslation) {
                         GlyphToggleButton(
@@ -1272,6 +1249,8 @@ private fun RightPanel(
                             onClick = onToggleTranslation,
                             enabled = !isTranslatingLyrics,
                             loading = isTranslatingLyrics,
+                            size = 30.dp,
+                            iconSize = 16.dp,
                         )
                     }
                 }
@@ -1284,8 +1263,8 @@ private fun RightPanel(
                         accentColor = accentColor,
                         onClick = onDecreaseLyricsFontScale,
                         enabled = lyricsFontScale > 0.75f,
-                        size = 30.dp,
-                        iconSize = 16.dp,
+                        size = 28.dp,
+                        iconSize = 15.dp,
                     )
                     Text(
                         text = "${(lyricsFontScale * 100).toInt()}%",
@@ -1297,7 +1276,7 @@ private fun RightPanel(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .clickable { onSetLyricsFontScale(1.0f) }
-                            .padding(horizontal = 5.dp, vertical = 6.dp),
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
                     )
                     GlyphToggleButton(
                         icon = KuroIcons.TextIncrease,
@@ -1306,8 +1285,8 @@ private fun RightPanel(
                         accentColor = accentColor,
                         onClick = onIncreaseLyricsFontScale,
                         enabled = lyricsFontScale < 1.6f,
-                        size = 30.dp,
-                        iconSize = 16.dp,
+                        size = 28.dp,
+                        iconSize = 15.dp,
                     )
                 }
 
@@ -1319,8 +1298,8 @@ private fun RightPanel(
                             active = false,
                             accentColor = accentColor,
                             onClick = { onAdjustLyricsOffset(-100L) },
-                            size = 30.dp,
-                            iconSize = 15.dp,
+                            size = 28.dp,
+                            iconSize = 14.dp,
                         )
                         Text(
                             text = formatOffsetLabel(lyrics.offsetMs),
@@ -1337,14 +1316,72 @@ private fun RightPanel(
                             active = false,
                             accentColor = accentColor,
                             onClick = { onAdjustLyricsOffset(100L) },
-                            size = 30.dp,
-                            iconSize = 15.dp,
+                            size = 28.dp,
+                            iconSize = 14.dp,
                         )
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(if (compact) 4.dp else 2.dp))
-        } else {
+            val hasLyricsStatus = lyricsLoading || isTranslatingLyrics ||
+                (lyrics.source.isNotBlank() && lyrics.lines.isNotEmpty())
+
+            if (compact) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    LyricsTabPill(
+                        showQueueTab = false,
+                        accentColor = accentColor,
+                        onSetQueueTab = onSetQueueTab,
+                        buttonSize = 30.dp,
+                        iconSize = 16.dp,
+                    )
+                    lyricsTools()
+                    if (hasLyricsStatus) {
+                        LyricsSourceStatus(
+                            lyrics = lyrics,
+                            lyricsLoading = lyricsLoading,
+                            isTranslatingLyrics = isTranslatingLyrics,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.height(34.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        LyricsExpandButton(accentColor = accentColor, onClick = onOpenFullLyrics)
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LyricsTabPill(
+                        showQueueTab = false,
+                        accentColor = accentColor,
+                        onSetQueueTab = onSetQueueTab,
+                        buttonSize = 30.dp,
+                        iconSize = 16.dp,
+                    )
+                    lyricsTools()
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (hasLyricsStatus) {
+                        LyricsSourceStatus(
+                            lyrics = lyrics,
+                            lyricsLoading = lyricsLoading,
+                            isTranslatingLyrics = isTranslatingLyrics,
+                        )
+                    }
+                    LyricsExpandButton(accentColor = accentColor, onClick = onOpenFullLyrics)
+                }
+            }
             Spacer(modifier = Modifier.height(2.dp))
         }
 
@@ -1426,25 +1463,20 @@ private fun RightPanel(
                 }
             }
         } else {
-            BoxWithConstraints(
+            LyricsList(
+                lines = lyrics.lines,
+                offsetMs = lyrics.offsetMs,
+                position = position,
+                accentColor = accentColor,
+                showOriginal = showOriginal,
+                showTransliteration = showTransliteration && hasTransliteration,
+                showTranslation = showTranslation && canShowTranslation,
+                compact = compact,
+                alignEnd = alignLyricsEnd,
+                lyricsFontScale = lyricsFontScale,
+                onSeekTo = onSeekTo,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-            ) {
-                val viewportPx = with(LocalDensity.current) { maxHeight.roundToPx() }
-                LyricsList(
-                    lines = lyrics.lines,
-                    offsetMs = lyrics.offsetMs,
-                    position = position,
-                    accentColor = accentColor,
-                    showOriginal = showOriginal,
-                    showTransliteration = showTransliteration && hasTransliteration,
-                    showTranslation = showTranslation && canShowTranslation,
-                    viewportHeightPx = viewportPx,
-                    compact = compact,
-                    alignEnd = alignLyricsEnd,
-                    lyricsFontScale = lyricsFontScale,
-                    onSeekTo = onSeekTo,
-                )
-            }
+            )
         }
     }
 }
@@ -1489,6 +1521,102 @@ private fun GlyphToggleButton(
 }
 
 @Composable
+private fun LyricsTabPill(
+    showQueueTab: Boolean,
+    accentColor: Color,
+    onSetQueueTab: (Boolean) -> Unit,
+    buttonSize: Dp,
+    iconSize: Dp,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(KuroColors.Background.copy(alpha = 0.42f))
+            .padding(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GlyphToggleButton(
+            icon = KuroIcons.Lyrics,
+            description = "Lời bài hát",
+            active = !showQueueTab,
+            accentColor = accentColor,
+            onClick = { onSetQueueTab(false) },
+            size = buttonSize,
+            iconSize = iconSize,
+        )
+        GlyphToggleButton(
+            icon = KuroIcons.Queue,
+            description = "Danh sách phát",
+            active = showQueueTab,
+            accentColor = accentColor,
+            onClick = { onSetQueueTab(true) },
+            size = buttonSize,
+            iconSize = iconSize,
+        )
+    }
+}
+
+@Composable
+private fun LyricsSourceStatus(
+    lyrics: LyricsSnapshot,
+    lyricsLoading: Boolean,
+    isTranslatingLyrics: Boolean,
+) {
+    Box(
+        modifier = Modifier.height(34.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            lyricsLoading -> LoadingPill(text = "Đang tìm lời...")
+            isTranslatingLyrics -> LoadingPill(text = "Đang dịch...")
+            lyrics.source.isNotBlank() && lyrics.lines.isNotEmpty() -> Text(
+                text = lyrics.source,
+                color = KuroColors.TextTertiary,
+                fontSize = 10.sp,
+                fontFamily = KuroSans,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 110.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LyricsExpandButton(
+    accentColor: Color,
+    onClick: () -> Unit,
+) {
+    val tooltipState = rememberTooltipState()
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = {
+            PlainTooltip {
+                Text(
+                    text = "Mở lời bài hát toàn màn hình",
+                    fontFamily = KuroSans,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                )
+            }
+        },
+        state = tooltipState,
+    ) {
+        HoverIconButton(
+            icon = KuroIcons.OpenInFull,
+            contentDescription = "Mở lời bài hát toàn màn hình",
+            onClick = onClick,
+            tint = accentColor,
+            hoverTint = Color.White,
+            size = 30.dp,
+            iconSize = 17.dp,
+            background = KuroColors.SurfaceElevated.copy(alpha = 0.92f),
+        )
+    }
+}
+
+@Composable
 private fun LyricsList(
     lines: List<LyricLineModel>,
     offsetMs: Long,
@@ -1497,15 +1625,13 @@ private fun LyricsList(
     showOriginal: Boolean,
     showTransliteration: Boolean,
     showTranslation: Boolean,
-    viewportHeightPx: Int,
     compact: Boolean,
     alignEnd: Boolean,
     lyricsFontScale: Float = 1.0f,
     onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    val density = LocalDensity.current
-    val approxLineHeightPx = with(density) { (if (compact) 56.dp else 62.dp).roundToPx() }
     // Position is read inside LyricsList so the surrounding toolbar/header is not recomposed.
     val positionMs = position()
     val effectivePos = (positionMs + offsetMs).coerceAtLeast(0L)
@@ -1514,23 +1640,26 @@ private fun LyricsList(
     }
     val textAlign = if (alignEnd) TextAlign.End else TextAlign.Start
 
-    LaunchedEffect(activeIndex, lines.size) {
+    LaunchedEffect(
+        activeIndex,
+        lines.size,
+        lyricsFontScale,
+        showOriginal,
+        showTransliteration,
+        showTranslation,
+    ) {
         if (activeIndex in lines.indices) {
-            // Keep the active line vertically centered in the viewport.
-            val scrollOffset = if (viewportHeightPx > 0) {
-                -(viewportHeightPx / 2 - approxLineHeightPx).coerceAtLeast(0)
-            } else {
-                0
-            }
-            listState.animateScrollToItem(activeIndex, scrollOffset)
+            // Centre from the real measured row height so zooming the font or toggling
+            // translation cannot push the active line outside the viewport.
+            listState.centerOnItem(activeIndex, lines.size, animate = true)
         } else if (activeIndex < 0 && listState.firstVisibleItemIndex != 0) {
-            listState.animateScrollToItem(0)
+            listState.scrollToItem(0)
         }
     }
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             horizontal = if (compact) 18.dp else 28.dp,
             vertical = if (compact) 32.dp else 44.dp,

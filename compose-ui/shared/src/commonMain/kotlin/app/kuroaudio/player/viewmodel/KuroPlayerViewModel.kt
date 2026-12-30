@@ -68,6 +68,8 @@ class KuroPlayerViewModel(
         private set
     var showNowPlaying by mutableStateOf(false)
         private set
+    var showFullLyrics by mutableStateOf(false)
+        private set
     var showSettings by mutableStateOf(false)
         private set
     var showEq by mutableStateOf(false)
@@ -620,7 +622,16 @@ class KuroPlayerViewModel(
     }
 
     fun closeNowPlaying() {
+        showFullLyrics = false
         showNowPlaying = false
+    }
+
+    fun openFullLyrics() {
+        showFullLyrics = true
+    }
+
+    fun closeFullLyrics() {
+        showFullLyrics = false
     }
 
     fun openSettings() {

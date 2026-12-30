@@ -458,15 +458,23 @@ impl CicDecimator {
         }
         self.counter = 0;
 
+        // Convolve newest-to-oldest across the circular delay in two contiguous slices
+        // (no per-tap wrap branch), which lets the compiler vectorise the FIR loop.
+        let split = self.write_pos;
         let mut acc = 0.0f32;
-        let mut idx = self.write_pos;
-        for &c in &self.coeffs {
-            if idx == 0 {
-                idx = n - 1;
-            } else {
-                idx -= 1;
-            }
-            acc += self.delay[idx] * c;
+        for (d, c) in self.delay[..split]
+            .iter()
+            .rev()
+            .zip(self.coeffs[..split].iter())
+        {
+            acc += *d * *c;
+        }
+        for (d, c) in self.delay[split..]
+            .iter()
+            .rev()
+            .zip(self.coeffs[split..].iter())
+        {
+            acc += *d * *c;
         }
         Some(acc)
     }
@@ -513,6 +521,7 @@ enum DsdContainer {
         data_offset: u64,
         block_size_per_channel: u64,
         bytes_per_channel: u64,
+        data_size: u64,
     },
     Dff {
         data_offset: u64,
@@ -535,6 +544,13 @@ pub struct DsdDecoder {
     bit_cic: Vec<DsdBitCic>,
     frame_index_out: u64,
     channels_buf: Vec<Vec<u8>>,
+    // DSF stores channels in interleaved physical blocks; this cache reads several whole
+    // blocks sequentially so small DoP/PCM chunks no longer bounce the file cursor back
+    // and forth between channels (and between blocks for DSD128+).
+    dsf_cache_start_block: u64,
+    dsf_cache_valid_blocks: usize,
+    dsf_cache_blocks: usize,
+    dsf_cache_raw: Vec<u8>,
 }
 
 impl DsdDecoder {
@@ -630,6 +646,20 @@ impl DsdDecoder {
         }
 
         let ch = channels as usize;
+        let (dsf_cache_blocks, dsf_cache_raw) = match &container {
+            DsdContainer::Dsf {
+                block_size_per_channel,
+                ..
+            } => {
+                let block_bytes = (*block_size_per_channel as usize)
+                    .max(1)
+                    .saturating_mul(ch);
+                // Target ~256 KiB of cached DSF data, capped at 8 blocks.
+                let blocks = (262_144usize / block_bytes.max(1)).clamp(1, 8);
+                (blocks, vec![0u8; blocks * block_bytes])
+            }
+            _ => (0, Vec::new()),
+        };
         let mut decoder = Self {
             file,
             container,
@@ -644,6 +674,10 @@ impl DsdDecoder {
             bit_cic: (0..ch).map(|_| DsdBitCic::new()).collect(),
             frame_index_out: 0,
             channels_buf: (0..ch).map(|_| Vec::new()).collect(),
+            dsf_cache_start_block: 0,
+            dsf_cache_valid_blocks: 0,
+            dsf_cache_blocks,
+            dsf_cache_raw,
         };
         if start_ms > 0 {
             decoder.seek(start_ms)?;
@@ -709,33 +743,26 @@ impl DsdDecoder {
 
         match self.container {
             DsdContainer::Dsf {
-                data_offset,
                 block_size_per_channel,
                 ..
             } => {
-                let block_size = block_size_per_channel.max(1);
-                let channels_u64 = self.channels as u64;
+                let block_size = block_size_per_channel.max(1) as usize;
                 let mut byte_pos = start_byte;
                 let mut copied = 0usize;
-                let mut remaining = count;
-                while remaining > 0 {
-                    let block = byte_pos / block_size;
-                    let within = byte_pos % block_size;
-                    let take = remaining.min((block_size - within) as usize);
+                while copied < count {
+                    let block = byte_pos / block_size as u64;
+                    let within = (byte_pos % block_size as u64) as usize;
+                    let take = (count - copied).min(block_size - within);
+                    self.ensure_dsf_cache(block)?;
+                    let rel_block = (block - self.dsf_cache_start_block) as usize;
+                    let raw_block_base = rel_block * ch_count * block_size;
                     for (ch, buf) in self.channels_buf.iter_mut().enumerate() {
-                        let off = data_offset
-                            + (block * channels_u64 + ch as u64) * block_size
-                            + within;
-                        self.file
-                            .seek(SeekFrom::Start(off))
-                            .map_err(|e| format!("DSF seek failed: {e}"))?;
-                        self.file
-                            .read_exact(&mut buf[copied..copied + take])
-                            .map_err(|e| format!("DSF read failed: {e}"))?;
+                        let off = raw_block_base + ch * block_size + within;
+                        buf[copied..copied + take]
+                            .copy_from_slice(&self.dsf_cache_raw[off..off + take]);
                     }
                     copied += take;
                     byte_pos += take as u64;
-                    remaining -= take;
                 }
             }
             DsdContainer::Dff { data_offset, .. } => {
@@ -752,6 +779,60 @@ impl DsdDecoder {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Ensures the DSF block cache contains `first_block`, refilling it with one
+    /// sequential read of up to `dsf_cache_blocks` physical blocks.
+    fn ensure_dsf_cache(&mut self, first_block: u64) -> Result<(), String> {
+        if self.dsf_cache_valid_blocks > 0
+            && first_block >= self.dsf_cache_start_block
+            && first_block - self.dsf_cache_start_block < self.dsf_cache_valid_blocks as u64
+        {
+            return Ok(());
+        }
+        let (data_offset, block_size, data_size) = match self.container {
+            DsdContainer::Dsf {
+                data_offset,
+                block_size_per_channel,
+                data_size,
+                ..
+            } => (data_offset, block_size_per_channel.max(1), data_size),
+            _ => return Ok(()),
+        };
+        let ch_count = self.channels as u64;
+        let block_bytes = block_size.saturating_mul(ch_count);
+        let block_start_byte = first_block.saturating_mul(block_bytes);
+        self.dsf_cache_start_block = first_block;
+        if block_bytes == 0
+            || self.dsf_cache_blocks == 0
+            || block_start_byte >= data_size
+            || self.dsf_cache_raw.is_empty()
+        {
+            self.dsf_cache_valid_blocks = 0;
+            return Ok(());
+        }
+        let max_bytes = self.dsf_cache_raw.len() as u64;
+        let to_read = (self.dsf_cache_blocks as u64)
+            .saturating_mul(block_bytes)
+            .min(data_size - block_start_byte)
+            .min(max_bytes) as usize;
+        if to_read == 0 {
+            self.dsf_cache_valid_blocks = 0;
+            return Ok(());
+        }
+        let file_off = data_offset + block_start_byte;
+        self.file
+            .seek(SeekFrom::Start(file_off))
+            .map_err(|e| format!("DSF seek failed: {e}"))?;
+        self.file
+            .read_exact(&mut self.dsf_cache_raw[..to_read])
+            .map_err(|e| format!("DSF read failed: {e}"))?;
+        if to_read < self.dsf_cache_raw.len() {
+            self.dsf_cache_raw[to_read..].fill(0);
+        }
+        let block_bytes_usize = block_bytes as usize;
+        self.dsf_cache_valid_blocks = (to_read + block_bytes_usize - 1) / block_bytes_usize;
         Ok(())
     }
 
@@ -833,18 +914,14 @@ impl DsdDecoder {
         for c in 0..ch {
             let bytes = &self.channels_buf[c];
             let mut out_frame = 0usize;
-            let mut produced: Vec<f32> = Vec::with_capacity(groups);
             for &b in bytes.iter() {
                 // Raw 1-bit DSD -> full-rate CIC low-pass, decimated by 8 to the LUT rate.
                 let filtered = self.bit_cic[c].push_byte(b, msb_first);
                 if let Some(v) = self.cic[c].push(filtered) {
-                    produced.push((v * GAIN).clamp(-1.0, 1.0));
-                }
-            }
-            for v in produced.iter().take(groups) {
-                if out_frame < groups {
-                    out[out_frame * ch + c] = *v;
-                    out_frame += 1;
+                    if out_frame < groups {
+                        out[out_frame * ch + c] = (v * GAIN).clamp(-1.0, 1.0);
+                        out_frame += 1;
+                    }
                 }
             }
         }
@@ -979,6 +1056,7 @@ fn parse_dsf_header(file: &mut File, path: &Path) -> Result<ParsedDsd, String> {
             data_offset,
             block_size_per_channel: block_size as u64,
             bytes_per_channel,
+            data_size,
         },
         dsd_rate_hz,
         channels,

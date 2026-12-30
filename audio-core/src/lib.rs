@@ -150,7 +150,11 @@ impl Default for OutputDeviceInfo {
     }
 }
 
-/// Lock-free stereo RMS & Peak dB snapshot for the LED VU Meter.
+/// Lock-free stereo Peak dB snapshot for the LED VU Meter.
+///
+/// `left_peak_db` / `right_peak_db` are the only values the UI consumes (VU dB,
+/// 0 VU = -12 dBFS so 0 dBFS peaks reach +12 dB). The legacy `*_rms_db` fields
+/// mirror the peak values so the UniFFI signature stays unchanged.
 #[derive(Debug, Clone, Copy, uniffi::Record)]
 pub struct VuLevels {
     pub left_rms_db: f32,
@@ -159,8 +163,17 @@ pub struct VuLevels {
     pub right_peak_db: f32,
 }
 
-/// Non-intrusive lock-free VU meter storing f32 dB bit patterns inside `AtomicU32`.
+/// Non-intrusive lock-free VU meter.
+///
+/// The audio thread folds the absolute peak of each stereo channel per short
+/// sub-block (~10 ms) into `pending_*_peak` (linear amplitude bits, merged with
+/// an atomic max). Every UI poll (`snapshot`) atomically swaps those accumulators
+/// back to zero, so a returned level only reflects audio written since the
+/// previous poll: no Rust-side smoothing, no held/stale value and no swallowed
+/// transient.
 pub struct LockFreeVuMeter {
+    pending_left_peak: AtomicU32,
+    pending_right_peak: AtomicU32,
     left_rms_db: AtomicU32,
     right_rms_db: AtomicU32,
     left_peak_db: AtomicU32,
@@ -168,9 +181,15 @@ pub struct LockFreeVuMeter {
 }
 
 impl LockFreeVuMeter {
+    /// ~10 ms of audio at 44.1 kHz; each channel peak is folded per sub-block.
+    const SUB_BLOCK_FRAMES: usize = 441;
+    const ZERO_AMP_BITS: u32 = 0;
+
     pub const fn new() -> Self {
         let silence = VU_SILENCE_DB.to_bits();
         Self {
+            pending_left_peak: AtomicU32::new(Self::ZERO_AMP_BITS),
+            pending_right_peak: AtomicU32::new(Self::ZERO_AMP_BITS),
             left_rms_db: AtomicU32::new(silence),
             right_rms_db: AtomicU32::new(silence),
             left_peak_db: AtomicU32::new(silence),
@@ -180,13 +199,34 @@ impl LockFreeVuMeter {
 
     pub fn reset(&self) {
         let silence = VU_SILENCE_DB.to_bits();
+        self.pending_left_peak.store(Self::ZERO_AMP_BITS, Ordering::Relaxed);
+        self.pending_right_peak.store(Self::ZERO_AMP_BITS, Ordering::Relaxed);
         self.left_rms_db.store(silence, Ordering::Relaxed);
         self.right_rms_db.store(silence, Ordering::Relaxed);
         self.left_peak_db.store(silence, Ordering::Relaxed);
         self.right_peak_db.store(silence, Ordering::Relaxed);
     }
 
-    /// Reads L/R RMS & Peak dB from `&PcmFrame` without modifying a single bit of PCM data.
+    /// Non-negative finite f32 amplitudes keep the same order as their IEEE-754
+    /// bit patterns, so an unsigned atomic max is a numeric max.
+    fn fold_peak(slot: &AtomicU32, amplitude: f32) {
+        if amplitude.is_finite() && amplitude > 0.0 {
+            slot.fetch_max(amplitude.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    /// Takes the peak accumulated since the previous poll and resets the slot.
+    fn take_pending(slot: &AtomicU32) -> f32 {
+        let bits = slot.swap(Self::ZERO_AMP_BITS, Ordering::AcqRel);
+        let amp = f32::from_bits(bits);
+        if amp.is_finite() && amp > 0.0 {
+            amp
+        } else {
+            0.0
+        }
+    }
+
+    /// Reads L/R Peak dB from `&PcmFrame` without modifying a single bit of PCM data.
     pub fn tap_pcm(&self, frame: &PcmFrame) {
         if frame.frames == 0 || frame.channels == 0 {
             self.reset();
@@ -212,55 +252,85 @@ impl LockFreeVuMeter {
         }
     }
 
-    /// Reads normalized interleaved `f32` frames into the lock-free atomics.
+    /// Folds stereo `f32` frames into lock-free peak atomics in ~10 ms sub-blocks.
     pub fn tap_f32(&self, samples: &[f32], channels: usize, frames: usize) {
         if frames == 0 || channels == 0 || samples.len() < frames * channels {
-            self.reset();
             return;
         }
         let ch = channels;
-        let mut sum_sq_l = 0.0f64;
-        let mut sum_sq_r = 0.0f64;
-        let mut peak_l = 0.0f32;
-        let mut peak_r = 0.0f32;
-        for f in 0..frames {
-            let base = f * ch;
-            let l = samples[base];
-            let r = if ch > 1 { samples[base + 1] } else { l };
-            let al = l.abs();
-            let ar = r.abs();
-            if al > peak_l {
-                peak_l = al;
+        let mut start = 0usize;
+        while start < frames {
+            let end = (start + Self::SUB_BLOCK_FRAMES).min(frames);
+            let mut peak_l = 0.0f32;
+            let mut peak_r = 0.0f32;
+            for f in start..end {
+                let base = f * ch;
+                let al = samples[base].abs();
+                let ar = if ch > 1 { samples[base + 1].abs() } else { al };
+                if al > peak_l {
+                    peak_l = al;
+                }
+                if ar > peak_r {
+                    peak_r = ar;
+                }
             }
-            if ar > peak_r {
-                peak_r = ar;
-            }
-            sum_sq_l += (l as f64) * (l as f64);
-            sum_sq_r += (r as f64) * (r as f64);
+            Self::fold_peak(&self.pending_left_peak, peak_l);
+            Self::fold_peak(&self.pending_right_peak, peak_r);
+            start = end;
         }
-        let inv_n = 1.0 / (frames as f64);
-        let rms_l = (sum_sq_l * inv_n).sqrt() as f32;
-        let rms_r = (sum_sq_r * inv_n).sqrt() as f32;
-
-        // Instant peak/RMS without Rust-side smoothing so Kotlin's VSync ballistics
-        // (instant attack, 60 dB/s release) react sharply to every transient.
-        let peak_l_db = linear_to_vu_db(peak_l).clamp(-30.0, 12.0);
-        let peak_r_db = linear_to_vu_db(peak_r).clamp(-30.0, 12.0);
-        let rms_l_db = linear_to_vu_db(rms_l).clamp(-30.0, 12.0);
-        let rms_r_db = linear_to_vu_db(rms_r).clamp(-30.0, 12.0);
-
-        self.left_rms_db.store(rms_l_db.to_bits(), Ordering::Relaxed);
-        self.right_rms_db.store(rms_r_db.to_bits(), Ordering::Relaxed);
-        self.left_peak_db.store(peak_l_db.to_bits(), Ordering::Relaxed);
-        self.right_peak_db.store(peak_r_db.to_bits(), Ordering::Relaxed);
     }
 
+    /// Folds DoP frames (low 16 bits = DSD payload centered on 32768) into the same
+    /// peak atomics so the VU meter also reacts to native DSD/DoP playback.
+    pub fn tap_dop(&self, words: &[i32], channels: usize, frames: usize) {
+        if frames == 0 || channels == 0 || words.len() < frames * channels {
+            return;
+        }
+        let ch = channels;
+        let mut start = 0usize;
+        while start < frames {
+            let end = (start + Self::SUB_BLOCK_FRAMES).min(frames);
+            let mut peak_l = 0.0f32;
+            let mut peak_r = 0.0f32;
+            for f in start..end {
+                let base = f * ch;
+                let al = (((words[base] & 0xFFFF) as f32) - 32_768.0).abs() / 32_768.0;
+                let ar = if ch > 1 {
+                    (((words[base + 1] & 0xFFFF) as f32) - 32_768.0).abs() / 32_768.0
+                } else {
+                    al
+                };
+                if al > peak_l {
+                    peak_l = al;
+                }
+                if ar > peak_r {
+                    peak_r = ar;
+                }
+            }
+            Self::fold_peak(&self.pending_left_peak, peak_l);
+            Self::fold_peak(&self.pending_right_peak, peak_r);
+            start = end;
+        }
+    }
+
+    /// Drains and resets the pending peaks on every UI poll (one call ~ one frame).
     pub fn snapshot(&self) -> VuLevels {
+        let left_peak = Self::take_pending(&self.pending_left_peak);
+        let right_peak = Self::take_pending(&self.pending_right_peak);
+        let left_db = linear_to_vu_db(left_peak).clamp(-30.0, 12.0);
+        let right_db = linear_to_vu_db(right_peak).clamp(-30.0, 12.0);
+        let l_bits = left_db.to_bits();
+        let r_bits = right_db.to_bits();
+        // Peak fields are authoritative; legacy RMS fields mirror them.
+        self.left_peak_db.store(l_bits, Ordering::Relaxed);
+        self.right_peak_db.store(r_bits, Ordering::Relaxed);
+        self.left_rms_db.store(l_bits, Ordering::Relaxed);
+        self.right_rms_db.store(r_bits, Ordering::Relaxed);
         VuLevels {
-            left_rms_db: f32::from_bits(self.left_rms_db.load(Ordering::Relaxed)),
-            right_rms_db: f32::from_bits(self.right_rms_db.load(Ordering::Relaxed)),
-            left_peak_db: f32::from_bits(self.left_peak_db.load(Ordering::Relaxed)),
-            right_peak_db: f32::from_bits(self.right_peak_db.load(Ordering::Relaxed)),
+            left_rms_db: left_db,
+            right_rms_db: right_db,
+            left_peak_db: left_db,
+            right_peak_db: right_db,
         }
     }
 }
@@ -1275,10 +1345,24 @@ pub fn play_track(track_path: String) -> Result<TrackInfo, AudioEngineError> {
             if !decoder_eof && !dop_mode {
                 let ring_frames = ring.len() / channels;
                 if ring_frames < low_water_frames {
+                    // DSD-to-PCM decoding is far heavier per frame than PCM codecs. Limiting
+                    // each pass to a couple of frames keeps the sink write loop, pause/seek/stop
+                    // handling and the UI position responsive instead of blocking for a whole
+                    // 0.3-0.5 s ring refill burst (which starved the device on DSD files).
+                    let decode_budget = if matches!(decoder, AudioDecoder::Dsd(_)) {
+                        2usize
+                    } else {
+                        usize::MAX
+                    };
+                    let mut decoded_this_pass = 0usize;
                     while ring.len() / channels < ring_target_frames {
+                        if decoded_this_pass >= decode_budget {
+                            break;
+                        }
                         match decoder.next_frame() {
                             Ok(Some(frame)) => {
                                 yielded_any = true;
+                                decoded_this_pass += 1;
                                 if let PcmBuffer::Dop24(_) = frame.buffer {
                                     decoder_eof = true;
                                     break;
@@ -1294,7 +1378,6 @@ pub fn play_track(track_path: String) -> Result<TrackInfo, AudioEngineError> {
                                             .unwrap_or_else(|e| e.into_inner());
                                         eq_guard.process(&mut samples, frame_ch, frame_rate);
                                     }
-                                    VU_METER.tap_f32(&samples, frame_ch, frame.frames);
                                     ring.extend(samples.iter().copied());
                                 }
                             }
@@ -1372,6 +1455,10 @@ pub fn play_track(track_path: String) -> Result<TrackInfo, AudioEngineError> {
                     }
                     Ok(written) => {
                         let written = written.min(chunk);
+                        if written > 0 {
+                            // Tap DoP words actually accepted by the output sink.
+                            VU_METER.tap_dop(&words[..written * channels], channels, written);
+                        }
                         if written < chunk {
                             for w in words.into_iter().skip(written * channels).rev() {
                                 dop_pending.push_front(w);
@@ -1433,6 +1520,12 @@ pub fn play_track(track_path: String) -> Result<TrackInfo, AudioEngineError> {
                 }
                 Ok(consumed) => {
                     let consumed = consumed.min(chunk);
+                    if consumed > 0 {
+                        // Tap exactly the PCM frames accepted by the output sink, so the
+                        // meter follows what is being pushed out rather than decoder look-ahead.
+                        ring.make_contiguous();
+                        VU_METER.tap_f32(&ring.as_slices().0[..consumed * channels], channels, consumed);
+                    }
                     ring.drain(..consumed * channels);
                     frames_written = frames_written.saturating_add(consumed as u64);
                     let played = (frames_written as f64

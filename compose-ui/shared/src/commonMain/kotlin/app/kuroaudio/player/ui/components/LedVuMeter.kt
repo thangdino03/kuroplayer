@@ -35,6 +35,7 @@ import app.kuroaudio.player.bridge.KuroEngine
 import app.kuroaudio.player.bridge.VuSnapshot
 import app.kuroaudio.player.ui.theme.KuroMono
 import kotlinx.coroutines.isActive
+import kotlin.math.exp
 import kotlin.math.max
 
 private val VU_LABELS = listOf(
@@ -49,7 +50,13 @@ private val VU_THRESHOLDS = floatArrayOf(
 private const val VU_LED_COUNT = 13
 private const val VU_RED_START = 9
 private const val VU_FLOOR_DB = -30f
-private const val VU_RELEASE_DB_PER_SEC = 120f
+private const val VU_MAX_DB = 12f
+
+/** Fast release: 65 dB/s drops +6 dB to -6 dB in ~185 ms, one cell at a time. */
+private const val VU_RELEASE_DB_PER_SEC = 65f
+
+/** Per-cell fade-out time constant (~100-150 ms tail = 1-2 dim trailing cells). */
+private const val VU_ALPHA_TAU_SEC = 0.055f
 
 private val VU_LABEL_COL_WIDTH = 14.dp
 private val VU_LABEL_GAP = 4.dp
@@ -61,29 +68,44 @@ private val RED_LIT = Color(0xFFFF0000)
 private val RED_DIM = Color(0xFF300300)
 private val MINT_LABEL = Color(0xFF5CE6A8)
 
-/** Instant attack, fast linear release at 120 dB/s (~100 ms from +6 to -6 dB). */
+/** Instant attack (jump straight to the new target) + linear release at 65 dB/s. */
 private fun ballisticStep(current: Float, target: Float, dtSeconds: Float): Float {
     if (target >= current) return target
-    val dt = dtSeconds.coerceIn(0f, 0.1f)
-    return max(target, current - VU_RELEASE_DB_PER_SEC * dt)
+    return max(target, current - VU_RELEASE_DB_PER_SEC * dtSeconds)
 }
 
-/** Continuous brightness [0f..1f] for LED column `i` based on `level` in dB. */
-private fun cellColor(level: Float, index: Int): Color {
-    val prev = if (index == 0) VU_FLOOR_DB else VU_THRESHOLDS[index - 1]
-    val span = (VU_THRESHOLDS[index] - prev).coerceAtLeast(0.01f)
-    val intensity = ((level - prev) / span).coerceIn(0f, 1f)
+/**
+ * Advances the continuous per-cell brightness (0..1).
+ * Rising edges snap to `raw` immediately; falling edges keep a short exponential tail
+ * (`exp(-dt / 0.055s)`) so a release leaves 1-2 dimly lit trailing cells.
+ */
+private fun advanceLedAlphas(alphas: FloatArray, displayDb: Float, dtSeconds: Float) {
+    val decay = exp(-dtSeconds / VU_ALPHA_TAU_SEC)
+    for (i in 0 until VU_LED_COUNT) {
+        val prev = if (i == 0) VU_FLOOR_DB else VU_THRESHOLDS[i - 1]
+        val span = (VU_THRESHOLDS[i] - prev).coerceAtLeast(0.01f)
+        val raw = ((displayDb - prev) / span).coerceIn(0f, 1f)
+        val current = alphas[i]
+        alphas[i] = if (raw >= current) raw else max(raw, current * decay)
+    }
+}
+
+/** Continuous color for LED column `index`: lerp(unlit, lit, alpha), never binary on/off. */
+private fun ledColor(index: Int, alpha: Float): Color {
     val isRed = index >= VU_RED_START
     return lerp(
         start = if (isRed) RED_DIM else GREEN_DIM,
         stop = if (isRed) RED_LIT else GREEN_LIT,
-        fraction = intensity,
+        fraction = alpha.coerceIn(0f, 1f),
     )
 }
 
 /**
- * Classic stereo LED VU meter on `#000000` with instant attack, fast 120 dB/s release,
- * continuous per-cell intensity gradient, and aligned top/bottom hairline borders.
+ * Classic stereo LED VU meter on `#000000`.
+ *
+ * Reads `KuroEngine.getVuLevels()` once per VSync (~60 fps) inside the composable:
+ * the Rust side drains a per-channel Peak accumulator on every poll, this side applies
+ * instant attack + 65 dB/s release per channel and fades each LED cell continuously.
  */
 @Composable
 fun LedVuMeter(
@@ -93,28 +115,54 @@ fun LedVuMeter(
 ) {
     val latest = rememberUpdatedState(levels)
     val latestActive = rememberUpdatedState(active)
-    var displayL by remember { mutableStateOf(VU_FLOOR_DB) }
-    var displayR by remember { mutableStateOf(VU_FLOOR_DB) }
+    var ledAlphaL by remember { mutableStateOf(FloatArray(VU_LED_COUNT)) }
+    var ledAlphaR by remember { mutableStateOf(FloatArray(VU_LED_COUNT)) }
 
     LaunchedEffect(active) {
+        var displayL = VU_FLOOR_DB
+        var displayR = VU_FLOOR_DB
         var lastFrameNanos = 0L
         while (isActive) {
             withFrameNanos { frameNanos ->
-                val dt = if (lastFrameNanos != 0L) {
-                    ((frameNanos - lastFrameNanos) / 1_000_000_000.0).toFloat()
+                val activeNow = latestActive.value
+                // Drain the Rust peak accumulator on every poll; each snapshot only holds
+                // the peak since the previous poll (no stale value, no swallowed transient).
+                val snap = if (activeNow) {
+                    runCatching { KuroEngine.getVuLevels() }.getOrNull()
                 } else {
-                    0.016f
+                    null
                 }
-                val snap = if (latestActive.value) {
-                    runCatching { KuroEngine.getVuLevels() }.getOrDefault(latest.value)
+                if (lastFrameNanos == 0L) {
+                    // First frame: discard any peak accumulated while the meter was hidden.
+                    lastFrameNanos = frameNanos
+                    return@withFrameNanos
+                }
+                val dt = ((frameNanos - lastFrameNanos) / 1_000_000_000.0)
+                    .toFloat()
+                    .coerceAtLeast(0f)
+                lastFrameNanos = frameNanos
+
+                val fallback = latest.value
+                val targetL = if (activeNow) {
+                    (snap?.leftPeakDb ?: fallback.leftPeakDb).coerceIn(VU_FLOOR_DB, VU_MAX_DB)
                 } else {
-                    latest.value
+                    VU_FLOOR_DB
                 }
-                val targetL = if (latestActive.value) snap.leftPeakDb.coerceIn(VU_FLOOR_DB, 12f) else VU_FLOOR_DB
-                val targetR = if (latestActive.value) snap.rightPeakDb.coerceIn(VU_FLOOR_DB, 12f) else VU_FLOOR_DB
+                val targetR = if (activeNow) {
+                    (snap?.rightPeakDb ?: fallback.rightPeakDb).coerceIn(VU_FLOOR_DB, VU_MAX_DB)
+                } else {
+                    VU_FLOOR_DB
+                }
+
                 displayL = ballisticStep(displayL, targetL, dt)
                 displayR = ballisticStep(displayR, targetR, dt)
-                lastFrameNanos = frameNanos
+
+                val nextL = ledAlphaL.copyOf()
+                val nextR = ledAlphaR.copyOf()
+                advanceLedAlphas(nextL, displayL, dt)
+                advanceLedAlphas(nextR, displayR, dt)
+                if (!nextL.contentEquals(ledAlphaL)) ledAlphaL = nextL
+                if (!nextR.contentEquals(ledAlphaR)) ledAlphaR = nextR
             }
         }
     }
@@ -127,7 +175,7 @@ fun LedVuMeter(
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        VuBorderBar(level = displayL, modifier = Modifier.fillMaxWidth().height(2.dp))
+        VuBorderBar(alphas = ledAlphaL, modifier = Modifier.fillMaxWidth().height(2.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -135,7 +183,7 @@ fun LedVuMeter(
         ) {
             ChannelLetter("L")
             Spacer(modifier = Modifier.width(VU_LABEL_GAP))
-            VuLedRow(level = displayL, modifier = Modifier.weight(1f).height(12.dp))
+            VuLedRow(alphas = ledAlphaL, modifier = Modifier.weight(1f).height(12.dp))
         }
 
         Row(
@@ -170,10 +218,10 @@ fun LedVuMeter(
         ) {
             ChannelLetter("R")
             Spacer(modifier = Modifier.width(VU_LABEL_GAP))
-            VuLedRow(level = displayR, modifier = Modifier.weight(1f).height(12.dp))
+            VuLedRow(alphas = ledAlphaR, modifier = Modifier.weight(1f).height(12.dp))
         }
 
-        VuBorderBar(level = displayR, modifier = Modifier.fillMaxWidth().height(2.dp))
+        VuBorderBar(alphas = ledAlphaR, modifier = Modifier.fillMaxWidth().height(2.dp))
     }
 }
 
@@ -192,7 +240,7 @@ private fun ChannelLetter(text: String) {
 }
 
 @Composable
-private fun VuBorderBar(level: Float, modifier: Modifier = Modifier) {
+private fun VuBorderBar(alphas: FloatArray, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val labelOffsetPx = (VU_LABEL_COL_WIDTH + VU_LABEL_GAP).toPx()
         val gapPx = VU_CELL_GAP.toPx()
@@ -201,6 +249,8 @@ private fun VuBorderBar(level: Float, modifier: Modifier = Modifier) {
         val cellW = ((ledAreaW - gapPx * (VU_LED_COUNT - 1)) / VU_LED_COUNT).coerceAtLeast(1f)
 
         for (i in 0 until VU_LED_COUNT) {
+            // Solid hairline: starts flush with the L/R label column and ends flush with
+            // the +12 cell; internal boundaries sit at the middle of each cell gap.
             val startX = if (i == 0) 0f else labelOffsetPx + i * (cellW + gapPx) - halfGapPx
             val endX = if (i == VU_LED_COUNT - 1) {
                 labelOffsetPx + ledAreaW
@@ -208,7 +258,7 @@ private fun VuBorderBar(level: Float, modifier: Modifier = Modifier) {
                 labelOffsetPx + i * (cellW + gapPx) + cellW + halfGapPx
             }
             drawRect(
-                color = cellColor(level, i),
+                color = ledColor(i, alphas[i]),
                 topLeft = Offset(startX, 0f),
                 size = Size((endX - startX).coerceAtLeast(0f), size.height),
             )
@@ -217,7 +267,7 @@ private fun VuBorderBar(level: Float, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun VuLedRow(level: Float, modifier: Modifier = Modifier) {
+private fun VuLedRow(alphas: FloatArray, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val gapPx = VU_CELL_GAP.toPx()
         val cellW = ((size.width - gapPx * (VU_LED_COUNT - 1)) / VU_LED_COUNT).coerceAtLeast(1f)
@@ -226,7 +276,7 @@ private fun VuLedRow(level: Float, modifier: Modifier = Modifier) {
         for (i in 0 until VU_LED_COUNT) {
             val x = i * (cellW + gapPx)
             drawRect(
-                color = cellColor(level, i),
+                color = ledColor(i, alphas[i]),
                 topLeft = Offset(x, 0f),
                 size = Size(cellW, cellH),
             )

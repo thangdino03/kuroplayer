@@ -54,6 +54,7 @@ import app.kuroaudio.player.ui.components.StaticCoverBackground
 import app.kuroaudio.player.ui.components.WindowTitleBar
 import app.kuroaudio.player.ui.screens.EqPanel
 import app.kuroaudio.player.ui.screens.FolderBrowserScreen
+import app.kuroaudio.player.ui.screens.FullLyricsScreen
 import app.kuroaudio.player.ui.screens.LibraryScreen
 import app.kuroaudio.player.ui.screens.NowPlayingScreen
 import app.kuroaudio.player.ui.screens.SettingsScreen
@@ -106,6 +107,7 @@ fun KuroApp(
                                 vm.playlistDialogTrack != null -> { vm.closeAddToPlaylist(); true }
                                 vm.showFolders -> { vm.closeFolders(); true }
                                 vm.showSettings -> { vm.closeSettings(); true }
+                                vm.showNowPlaying && vm.showFullLyrics -> { vm.closeFullLyrics(); true }
                                 vm.showNowPlaying -> { vm.closeNowPlaying(); true }
                                 else -> false
                             }
@@ -163,10 +165,40 @@ fun KuroApp(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .then(if (isDesktopPlatform) Modifier else Modifier.statusBarsPadding()),
+                        .then(
+                            if (isDesktopPlatform || (vm.showNowPlaying && vm.showFullLyrics)) {
+                                Modifier
+                            } else {
+                                Modifier.statusBarsPadding()
+                            },
+                        ),
                 ) {
                     if (vm.showNowPlaying) {
-                        NowPlayingScreen(
+                        if (vm.showFullLyrics) {
+                            FullLyricsScreen(
+                                state = vm.playbackState,
+                                accentColor = vm.accentColor,
+                                lyrics = vm.lyrics,
+                                lyricsLoading = vm.lyricsLoading,
+                                isTranslatingLyrics = vm.isTranslatingLyrics,
+                                showOriginal = vm.showOriginal,
+                                showTransliteration = vm.showTransliteration,
+                                showTranslation = vm.showTranslation,
+                                canShowTranslation = vm.canShowTranslation,
+                                translationAvailable = vm.translationAvailable,
+                                lyricsFontScale = vm.lyricsFontScale,
+                                onBack = vm::closeFullLyrics,
+                                onToggleOriginal = vm::toggleOriginal,
+                                onToggleTransliteration = vm::toggleTransliteration,
+                                onToggleTranslation = vm::toggleTranslation,
+                                onDecreaseLyricsFontScale = vm::decreaseLyricsFontScale,
+                                onSetLyricsFontScale = vm::setLyricsFontScale,
+                                onIncreaseLyricsFontScale = vm::increaseLyricsFontScale,
+                                onSeekTo = vm::seekTo,
+                                onReloadLyrics = vm::reloadLyricsForCurrent,
+                            )
+                        } else {
+                            NowPlayingScreen(
                             state = vm.playbackState,
                             coverBitmap = vm.coverBitmap,
                             accentColor = vm.accentColor,
@@ -206,6 +238,7 @@ fun KuroApp(
                             showLyricsOffsetControls = vm.showLyricsOffsetControls,
                             onToggleFullscreen = vm::toggleFullscreen,
                             onReloadLyrics = vm::reloadLyricsForCurrent,
+                            onOpenFullLyrics = vm::openFullLyrics,
                             lyricsFontScale = vm.lyricsFontScale,
                             onDecreaseLyricsFontScale = vm::decreaseLyricsFontScale,
                             onSetLyricsFontScale = vm::setLyricsFontScale,
@@ -214,6 +247,7 @@ fun KuroApp(
                             onRemoveFromQueue = vm::removeFromQueue,
                             onClearQueue = vm::clearQueue,
                         )
+                        }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
                             LibraryScreen(

@@ -141,6 +141,16 @@ object KuroIcons {
         }
     }
 
+    /** Four outward corner brackets — open the dedicated full-screen lyrics page. */
+    val OpenInFull: ImageVector = icon("OpenInFull") {
+        stroke {
+            moveTo(4f, 9f); lineTo(4f, 4f); lineTo(9f, 4f)
+            moveTo(15f, 4f); lineTo(20f, 4f); lineTo(20f, 9f)
+            moveTo(20f, 15f); lineTo(20f, 20f); lineTo(15f, 20f)
+            moveTo(9f, 20f); lineTo(4f, 20f); lineTo(4f, 15f)
+        }
+    }
+
     val Minimize: ImageVector = icon("Minimize") {
         stroke { moveTo(5f, 12f); lineTo(19f, 12f) }
     }
