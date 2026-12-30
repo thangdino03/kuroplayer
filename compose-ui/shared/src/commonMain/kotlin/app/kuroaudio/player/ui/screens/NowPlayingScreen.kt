@@ -67,9 +67,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -220,6 +218,20 @@ fun NowPlayingScreen(
                 isFullscreen = isFullscreen,
                 accentColor = accentColor,
                 onBack = onBack,
+                showOriginal = showOriginal,
+                showTransliteration = showTransliteration,
+                showTranslation = showTranslation,
+                canShowTranslation = canShowTranslation,
+                hasTransliteration = hasTransliteration,
+                onToggleOriginal = onToggleOriginal,
+                onToggleTransliteration = onToggleTransliteration,
+                onToggleTranslation = onToggleTranslation,
+                onDecreaseLyricsFontScale = onDecreaseLyricsFontScale,
+                onIncreaseLyricsFontScale = onIncreaseLyricsFontScale,
+                lyricsSources = lyricsSources,
+                selectedLyricsSourceId = selectedLyricsSourceId,
+                onSelectLyricsSource = onSelectLyricsSource,
+                onOpenFullLyrics = onOpenFullLyrics,
                 onOpenCoverFocus = { showCoverFocus = true },
                 onToggleVuMeter = onToggleVuMeter,
                 onOpenEq = onOpenEq,
@@ -501,9 +513,20 @@ private fun PlayerTopBar(
     isFullscreen: Boolean,
     accentColor: Color,
     onBack: () -> Unit,
-    lyricsSources: List<app.kuroaudio.player.bridge.LyricsSourceModel> = emptyList(),
-    selectedLyricsSourceId: String = "auto",
-    onSelectLyricsSource: (String) -> Unit = {},
+    showOriginal: Boolean,
+    showTransliteration: Boolean,
+    showTranslation: Boolean,
+    canShowTranslation: Boolean,
+    hasTransliteration: Boolean,
+    onToggleOriginal: () -> Unit,
+    onToggleTransliteration: () -> Unit,
+    onToggleTranslation: () -> Unit,
+    onDecreaseLyricsFontScale: () -> Unit,
+    onIncreaseLyricsFontScale: () -> Unit,
+    lyricsSources: List<app.kuroaudio.player.bridge.LyricsSourceModel>,
+    selectedLyricsSourceId: String,
+    onSelectLyricsSource: (String) -> Unit,
+    onOpenFullLyrics: () -> Unit,
     onOpenCoverFocus: () -> Unit,
     onToggleVuMeter: () -> Unit,
     onOpenEq: () -> Unit,
@@ -678,7 +701,7 @@ internal fun NowPlayingOverflowMenu(
                     onClick = { showSourcePicker = false },
                 )
                 androidx.compose.material3.HorizontalDivider(
-                    color = KuroColors.BorderSubtle,
+                    color = KuroColors.Border,
                     thickness = 1.dp,
                 )
                 lyricsSources.forEach { src ->
@@ -792,7 +815,7 @@ internal fun NowPlayingOverflowMenu(
             )
             if (showLyricsGroup) {
                 androidx.compose.material3.HorizontalDivider(
-                    color = KuroColors.BorderSubtle,
+                    color = KuroColors.Border,
                     thickness = 1.dp,
                 )
                 Row(
@@ -1996,6 +2019,32 @@ private fun GlyphToggleButton(
         loading = loading,
         background = if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent,
     )
+}
+
+@Composable
+private fun LyricLayerPill(
+    label: String,
+    active: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (active) accentColor else KuroColors.TextSecondary,
+            fontSize = 12.sp,
+            fontFamily = KuroSans,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
