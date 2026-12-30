@@ -87,10 +87,8 @@ fun KuroApp(
         runCatching { rootFocus.requestFocus() }
     }
 
-    LaunchedEffect(vm.showNowPlaying, vm.showQueueTab, vm.keepScreenOnLyrics) {
-        KuroWindowBridge.setKeepScreenOn?.invoke(
-            vm.keepScreenOnLyrics && vm.showNowPlaying && !vm.showQueueTab,
-        )
+    LaunchedEffect(vm.showFullLyrics, vm.keepScreenOnLyrics) {
+        KuroWindowBridge.setKeepScreenOn?.invoke(vm.keepScreenOnLyrics && vm.showFullLyrics)
     }
 
     KuroTheme(accentColor = vm.accentColor) {

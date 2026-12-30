@@ -408,7 +408,7 @@ fun SettingsScreen(
                         }
                         SettingRow(
                             title = "Giữ màn hình bật khi xem lời",
-                            subtitle = "Không tắt màn hình khi đang mở tab Lời bài hát trên Now Playing.",
+                            subtitle = "Không tắt màn hình khi đang mở trang Lời bài hát riêng biệt.",
                         ) {
                             KuroSwitch(
                                 checked = keepScreenOnLyrics,
